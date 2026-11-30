@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const action = process.argv[2];
+assert.ok(['render', 'up', 'smoke', 'down'].includes(action), 'Usage: node tools/kubernetes/local.mjs render|up|smoke|down');
+const smoke = action === 'smoke';
+const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : 'moodle-shop-local';
+assert.ok(!smoke || /^moodle-shop-test-[a-z0-9-]{1,35}$/.test(cluster), 'Test cluster must have a scoped moodle-shop-test-* name');
+const namespace = 'moodle-shop-local';
+const state = resolve(root, '.cache/kubernetes', cluster);
+const kubeconfig = resolve(state, 'kubeconfig');
+const marker = resolve(state, 'owned');
+const kind = process.env.KIND_BIN || 'kind';
+const kubectl = process.env.KUBECTL_BIN || 'kubectl';
+const deadline = Date.now() + 30 * 60_000;
+let owned = false;
+let forward;
+let browser;
+let cleaning = false;
+
+function run(bin, args, { input, timeout = 60_000, capture = false, env = process.env } = {}) {
+  const remaining = cleaning ? timeout : Math.min(timeout, deadline - Date.now());
+  assert.ok(remaining > 0, '30-minute execution deadline exceeded');
+  const result = spawnSync(bin, args, {
+    cwd: root, env, encoding: 'utf8', input, timeout: remaining,
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ['pipe', capture ? 'pipe' : 'inherit', 'inherit'],
+  });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, `${bin} ${args.join(' ')} failed (${result.signal || result.status})`);
+  return result.stdout || '';
+}
+const k = (args, options) => run(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '--request-timeout=15s', '-n', namespace, ...args], options);
+const json = args => JSON.parse(k([...args, '-o', 'json'], { capture: true }));
+const rollout = resource => k(['rollout', 'status', resource, '--timeout=240s'], { timeout: 250_000 });
+const sql = input => k(['exec', '-i', 'db-0', '--', '/cockroach/cockroach', 'sql', '--insecure', '--database=mydb'], { input, timeout: 30_000 });
+
+async function runBrowserScript(script, env, timeout) {
+  const remaining = Math.min(timeout, deadline - Date.now());
+  assert.ok(remaining > 0, '30-minute execution deadline exceeded');
+  // Keep this event loop responsive to the open browser and forwarding process.
+  const child = spawn(process.execPath, [script], { cwd: root, env, stdio: 'inherit', timeout: remaining });
+  await new Promise((done, reject) => {
+    child.once('error', reject);
+    child.once('exit', (code, signal) => code === 0 ? done() : reject(new Error(`${script} failed (${signal || code})`)));
+  });
+}
+
+function render(tag = '0.1.0-local') {
+  return run(kubectl, ['kustomize', 'deploy/kubernetes/overlays/local'], { capture: true })
+    .replaceAll('moodle-shop-api:0.1.0-local', `moodle-shop-api:${tag}`)
+    .replaceAll('moodle-shop-web:0.1.0-local', `moodle-shop-web:${tag}`);
+}
+
+function removeCluster() {
+  // Never use the current kubectl context or delete arbitrary clusters/namespaces.
+  if (!owned) return;
+  cleaning = true;
+  run(kind, ['delete', 'cluster', '--name', cluster, '--kubeconfig', kubeconfig], { timeout: 120_000 });
+  rmSync(state, { recursive: true, force: true });
+  owned = false;
+}
+
+async function portForward() {
+  // Write directly to disk: synchronous kubectl waits must never fill a pipe
+  // and block forwarding while browsers are making requests.
+  const log = resolve(state, 'port-forward.log');
+  const fd = openSync(log, 'w');
+  forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
+    'port-forward', '--address=127.0.0.1', 'service/web', ':8080'], { cwd: root, stdio: ['ignore', fd, fd] });
+  closeSync(fd);
+  let error;
+  forward.on('error', value => { error = value; });
+  let output;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    output = readFileSync(log, 'utf8').slice(-4000);
+    if (error) throw error;
+    assert.equal(forward.exitCode, null, `port-forward exited: ${output}`);
+    const match = output.match(/Forwarding from 127\.0\.0\.1:(\d+)/);
+    if (match) return `http://127.0.0.1:${match[1]}`;
+    await delay(500);
+  }
+  throw new Error(`port-forward did not start within 30s: ${output}`);
+}
+
+async function verify(manifests) {
+  const origin = await portForward();
+  const get = async path => {
+    const response = await fetch(`${origin}${path}`, { signal: AbortSignal.timeout(15_000) });
+    assert.equal(response.status, 200, path);
+    return response;
+  };
+  const list = async () => (await get('/api/themes?limit=12')).json();
+  async function waitForRouting() {
+    // Pod Ready and Service endpoint propagation are asynchronous. Also allow
+    // the HTTP client to discard sockets closed during synchronous kubectl waits.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      try {
+        const response = await fetch(`${origin}/api/themes?limit=1`, { signal: AbortSignal.timeout(2000) });
+        await response.arrayBuffer();
+        if (response.status === 200) return;
+      } catch { /* Retry transport/gateway failures only during convergence. */ }
+      await delay(500);
+    }
+    throw new Error('Catalog routing did not recover within 30 bounded attempts');
+  }
+  await waitForRouting();
+  assert.deepEqual(await list(), { items: [], nextCursor: null }, 'new PVC initializes empty');
+  const require = createRequire(resolve(root, 'apps/web/package.json'));
+  const { chromium } = require('playwright');
+  browser = await chromium.launch();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15_000);
+  await page.goto(origin);
+  await page.getByText('Loading themes...', { exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('article').count(), 0);
+  assert.equal(await page.getByRole('alert').count(), 0);
+
+  const fixture = JSON.parse(readFileSync(resolve(root, 'contracts/theme/fixtures/valid/editor-export.json'), 'utf8'));
+  const id = '9007199254740993';
+  const quote = value => `'${value.replaceAll("'", "''")}'`;
+  const values = [fixture.name, fixture.site, fixture.author, fixture.description, fixture.version, JSON.stringify(fixture.rules)].map(quote);
+  const seed = `INSERT INTO themes (id, name, site, author, description, version, rules) VALUES (${id}, ${values.join(', ')}) ON CONFLICT (id) DO NOTHING;`;
+  sql(seed);
+  sql(seed);
+
+  // Rerun the actual Job against retained data; IF NOT EXISTS must be harmless.
+  k(['delete', 'job', 'bootstrap', '--wait=true', '--timeout=30s']);
+  k(['apply', '-f', '-'], { input: manifests });
+  k(['wait', '--for=condition=complete', 'job/bootstrap', '--timeout=240s'], { timeout: 250_000 });
+
+  async function retained() {
+    const catalog = await list();
+    assert.equal(catalog.items.length, 1);
+    assert.equal(catalog.items[0].id, id);
+    assert.equal(catalog.nextCursor, null);
+    const detail = await (await get(`/api/themes/${id}`)).json();
+    assert.equal(detail.id, id);
+    assert.equal(detail.name, fixture.name);
+    const download = await get(`/api/themes/${id}/download`);
+    assert.match(download.headers.get('content-type'), /application\/json/);
+    assert.match(download.headers.get('content-disposition'), /theme-9007199254740993\.json/);
+    assert.deepEqual(await download.json(), fixture);
+    await page.goto(origin);
+    await page.getByRole('link', { name: fixture.name, exact: true }).waitFor();
+    await page.goto(`${origin}/themes/${id}`);
+    await page.reload();
+    await page.getByRole('heading', { name: fixture.name, exact: true }).waitFor();
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download theme JSON', exact: true }).click();
+    const file = await downloading;
+    assert.equal(file.suggestedFilename(), `theme-${id}.json`);
+    assert.equal(await file.failure(), null);
+    assert.deepEqual(JSON.parse(readFileSync(await file.path(), 'utf8')), fixture);
+  }
+  await retained();
+  const before = json(['get', 'pods', '-l', 'app=backend']).items[0].metadata.uid;
+  const webBefore = json(['get', 'pods', '-l', 'app=web']).items[0].metadata.uid;
+  k(['rollout', 'restart', 'deployment/backend']);
+  rollout('deployment/backend');
+  assert.notEqual(json(['get', 'pods', '-l', 'app=backend']).items.find(p => !p.metadata.deletionTimestamp).metadata.uid, before);
+  assert.equal(json(['get', 'pods', '-l', 'app=web']).items[0].metadata.uid, webBefore, 'Nginx stays running');
+  await waitForRouting();
+  await retained();
+  // Also prove that the data is on the PVC, not only in a database process.
+  k(['delete', 'pod', 'db-0', '--wait=true', '--timeout=90s'], { timeout: 100_000 });
+  rollout('statefulset/db');
+  k(['wait', '--for=condition=ready', 'pod', '-l', 'app=backend', '--timeout=120s'], { timeout: 130_000 });
+  await waitForRouting();
+  await retained();
+  await runBrowserScript('apps/web/tests/browser-smoke.mjs', { ...process.env, WEB_URL: origin }, 120_000);
+  // Existing complete download/import/apply check, now against the cluster API.
+  await runBrowserScript('apps/web/tests/extension-shop.mjs', { ...process.env, FLOW_SHOP_URL: origin }, 180_000);
+  console.log(`Kubernetes smoke passed: ${cluster}; empty initialization, idempotent bootstrap/seed, catalog/details/download, API and database replacement, extension import/apply.`);
+}
+
+try {
+  if (action === 'render') {
+    process.stdout.write(render());
+  } else {
+    assert.match(run(kind, ['version'], { capture: true }), /kind v0\.33\.0\b/, 'Install kind v0.33.0');
+    const clusters = run(kind, ['get', 'clusters'], { capture: true }).trim().split(/\s+/);
+    if (action === 'down') {
+      assert.ok(existsSync(marker) && existsSync(kubeconfig), `No ownership record at ${state}; refusing deletion`);
+      owned = true;
+      removeCluster();
+    } else {
+      run('docker', ['info', '--format', '{{.ServerVersion}}']);
+      if (clusters.includes(cluster)) {
+        assert.ok(!smoke && existsSync(marker) && existsSync(kubeconfig), 'Refusing to modify a cluster without this command\'s ownership record');
+        owned = true;
+      } else {
+        mkdirSync(state, { recursive: true });
+        owned = true;
+        // Record ownership after confirming absence, before interruptible creation.
+        writeFileSync(marker, `${cluster}\n`);
+        run(kind, ['create', 'cluster', '--name', cluster, '--config', 'deploy/kubernetes/kind.yaml', '--kubeconfig', kubeconfig, '--wait', '180s'], { timeout: 300_000 });
+      }
+      // Unique version per build, including dirty working trees; never :latest.
+      const revision = run('git', ['rev-parse', '--short=12', 'HEAD'], { capture: true }).trim();
+      const tag = `${revision}-${randomUUID().slice(0, 8)}`;
+      for (const [image, dockerfile, context] of [
+        ['moodle-shop-api', 'apps/backend/dockerfile', '.'],
+        ['moodle-shop-web', 'apps/web/Dockerfile', 'apps/web'],
+      ]) run('docker', ['build', '-t', `${image}:${tag}`, '-f', dockerfile, context], { timeout: 600_000 });
+      run(kind, ['load', 'docker-image', '--name', cluster, `moodle-shop-api:${tag}`, `moodle-shop-web:${tag}`], { timeout: 180_000 });
+      const manifests = render(tag);
+      writeFileSync(resolve(state, 'resources.yaml'), manifests);
+      // Existing Job templates are immutable; recreate just this namespace's Job.
+      k(['delete', 'job', 'bootstrap', '--ignore-not-found', '--wait=true', '--timeout=30s']);
+      // Create the namespace before server-side schema/admission validation.
+      k(['apply', '-f', 'deploy/kubernetes/overlays/local/namespace.yaml']);
+      k(['apply', '--dry-run=server', '-f', '-'], { input: manifests });
+      k(['apply', '-f', '-'], { input: manifests });
+      rollout('statefulset/db');
+      k(['wait', '--for=condition=complete', 'job/bootstrap', '--timeout=240s'], { timeout: 250_000 });
+      rollout('deployment/backend');
+      rollout('deployment/web');
+      if (smoke) await verify(manifests);
+      else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);
+    }
+  }
+} catch (error) {
+  console.error(error);
+  if (owned && existsSync(kubeconfig)) {
+    for (const args of [['get', 'pods,pvc,jobs'], ['get', 'events', '--sort-by=.lastTimestamp'], ['logs', 'job/bootstrap', '--tail=50'], ['logs', 'deployment/backend', '--tail=50']]) {
+      try { k(args); } catch { /* Diagnostics cannot hide the original failure. */ }
+    }
+  }
+  process.exitCode = 1;
+} finally {
+  try { await browser?.close(); } catch (error) { console.error('Browser cleanup failed:', error); process.exitCode = 1; }
+  if (forward) {
+    forward.kill();
+    await Promise.race([new Promise(done => forward.once('exit', done)), delay(5000)]);
+  }
+  if (smoke) {
+    try { removeCluster(); } catch (error) { console.error('Scoped cleanup failed:', error); process.exitCode = 1; }
+  }
+}

@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../apps/backend/migrations
+  - database.yaml
+  - bootstrap.yaml
+  - api.yaml
+  - web.yaml
+configMapGenerator:
+  - name: api-config
+    literals:
+      - PGHOST=db
+      - PGPORT=26257
+      - PGDATABASE=mydb
+      - READINESS_TIMEOUT=2s
+      - SHUTDOWN_TIMEOUT=15s
+  - name: web-nginx
+    files:
+      - default.conf=nginx.conf

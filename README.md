@@ -119,6 +119,13 @@ Vite forwards them to port 8080 by default. The explicitly labeled
 See the [web setup and checks](apps/web/README.md) and
 [reusable website design reference](docs/design/website-archive/README.md).
 
+## Local Kubernetes
+
+For a reproducible local Kubernetes deployment, see
+[local Kubernetes setup and verification](docs/local-kubernetes.md). It uses a
+pinned kind cluster, internal Services and persistent local database storage;
+the existing Compose path remains available.
+
 ## Contributing with AI
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the issue, branch, PR and separate-review

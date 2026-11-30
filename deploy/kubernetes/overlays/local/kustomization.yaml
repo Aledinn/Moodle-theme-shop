@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: moodle-shop-local
+resources:
+  - ../../base
+  - namespace.yaml
+# Insecure single-node development only. No real credentials are committed.
+# Replace this generator with externally managed credentials for secure deployments.
+secretGenerator:
+  - name: database-credentials
+    literals:
+      - PGUSER=root
+      - PGPASSWORD=

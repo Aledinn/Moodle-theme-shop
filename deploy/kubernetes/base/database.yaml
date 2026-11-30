@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+spec:
+  type: ClusterIP
+  selector: {app: db}
+  ports:
+    - name: sql
+      port: 26257
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels: {app: db}
+  template:
+    metadata:
+      labels: {app: db}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: db
+          image: cockroachdb/cockroach:v25.4.17
+          args: [start-single-node, --insecure, --cache=128MiB, --max-sql-memory=128MiB]
+          ports:
+            - {name: sql, containerPort: 26257}
+            - {name: admin, containerPort: 8080}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: admin}
+            periodSeconds: 2
+            failureThreshold: 90
+          readinessProbe:
+            httpGet: {path: "/health?ready=1", port: admin}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: admin}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          volumeMounts:
+            - {name: data, mountPath: /cockroach/cockroach-data}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}

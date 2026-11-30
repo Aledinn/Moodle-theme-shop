@@ -1,5 +1,11 @@
 # CI verification
 
+The [local Kubernetes check](local-kubernetes.md) adds Kustomize rendering,
+server-side resource validation and a disposable kind-cluster smoke. It proves
+empty initialization, idempotent bootstrap, browser/API catalog/details/download,
+retained fixture data after API/database Pod replacement and the existing
+website-to-extension journey. It runs without changing the Compose checks below.
+
 Pull requests and pushes to `main` run verification only: no image publication,
 deployment, university access, account or personal data is needed. Changes to
 the workflows and `tools/ci/` trigger all verification workflows. Backend,

@@ -6,12 +6,15 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { prepareTLS, verifyTLS, freeLoopbackPort } from './tls.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const action = process.argv[2];
-assert.ok(['render', 'up', 'smoke', 'down'].includes(action), 'Usage: node tools/kubernetes/local.mjs render|up|smoke|down');
-const smoke = action === 'smoke';
-const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : 'moodle-shop-local';
+assert.ok(['render', 'up', 'smoke', 'down', 'tls-render', 'tls-up', 'tls-smoke', 'tls-down'].includes(action), 'Usage: node tools/kubernetes/local.mjs [tls-]render|up|smoke|down');
+const tls = action.startsWith('tls-');
+const operation = action.replace(/^tls-/, '');
+const smoke = operation === 'smoke';
+const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : tls ? 'moodle-shop-tls' : 'moodle-shop-local';
 assert.ok(!smoke || /^moodle-shop-test-[a-z0-9-]{1,35}$/.test(cluster), 'Test cluster must have a scoped moodle-shop-test-* name');
 const namespace = 'moodle-shop-local';
 const state = resolve(root, '.cache/kubernetes', cluster);
@@ -24,6 +27,7 @@ let owned = false;
 let forward;
 let browser;
 let cleaning = false;
+const ports = { http: 8080, https: 8443 };
 
 function run(bin, args, { input, timeout = 60_000, capture = false, env = process.env } = {}) {
   const remaining = cleaning ? timeout : Math.min(timeout, deadline - Date.now());
@@ -54,9 +58,10 @@ async function runBrowserScript(script, env, timeout) {
 }
 
 function render(tag = '0.1.0-local') {
-  return run(kubectl, ['kustomize', 'deploy/kubernetes/overlays/local'], { capture: true })
+  return run(kubectl, ['kustomize', `deploy/kubernetes/overlays/${tls ? 'tls' : 'local'}`], { capture: true })
     .replaceAll('moodle-shop-api:0.1.0-local', `moodle-shop-api:${tag}`)
-    .replaceAll('moodle-shop-web:0.1.0-local', `moodle-shop-web:${tag}`);
+    .replaceAll('moodle-shop-web:0.1.0-local', `moodle-shop-web:${tag}`)
+    .replace('port: 8443', `port: ${ports.https}`);
 }
 
 function removeCluster() {
@@ -68,13 +73,13 @@ function removeCluster() {
   owned = false;
 }
 
-async function portForward() {
+async function portForward(service = 'web') {
   // Write directly to disk: synchronous kubectl waits must never fill a pipe
   // and block forwarding while browsers are making requests.
   const log = resolve(state, 'port-forward.log');
   const fd = openSync(log, 'w');
   forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
-    'port-forward', '--address=127.0.0.1', 'service/web', ':8080'], { cwd: root, stdio: ['ignore', fd, fd] });
+    'port-forward', '--address=127.0.0.1', `service/${service}`, ':8080'], { cwd: root, stdio: ['ignore', fd, fd] });
   closeSync(fd);
   let error;
   forward.on('error', value => { error = value; });
@@ -182,16 +187,17 @@ async function verify(manifests) {
 }
 
 try {
-  if (action === 'render') {
+  if (operation === 'render') {
     process.stdout.write(render());
   } else {
     assert.match(run(kind, ['version'], { capture: true }), /kind v0\.33\.0\b/, 'Install kind v0.33.0');
     const clusters = run(kind, ['get', 'clusters'], { capture: true }).trim().split(/\s+/);
-    if (action === 'down') {
+    if (operation === 'down') {
       assert.ok(existsSync(marker) && existsSync(kubeconfig), `No ownership record at ${state}; refusing deletion`);
       owned = true;
       removeCluster();
     } else {
+      if (tls) assert.match(run(process.env.OPENSSL_BIN || 'openssl', ['version'], { capture: true }), /^OpenSSL 3\./, 'Install OpenSSL 3.x');
       run('docker', ['info', '--format', '{{.ServerVersion}}']);
       if (clusters.includes(cluster)) {
         assert.ok(!smoke && existsSync(marker) && existsSync(kubeconfig), 'Refusing to modify a cluster without this command\'s ownership record');
@@ -201,7 +207,17 @@ try {
         owned = true;
         // Record ownership after confirming absence, before interruptible creation.
         writeFileSync(marker, `${cluster}\n`);
-        run(kind, ['create', 'cluster', '--name', cluster, '--config', 'deploy/kubernetes/kind.yaml', '--kubeconfig', kubeconfig, '--wait', '180s'], { timeout: 300_000 });
+        let config = 'deploy/kubernetes/kind.yaml';
+        if (tls) {
+          if (smoke) {
+            ports.http = await freeLoopbackPort();
+            do { ports.https = await freeLoopbackPort(); } while (ports.https === ports.http);
+          }
+          config = resolve(state, 'kind.yaml');
+          writeFileSync(config, readFileSync(resolve(root, 'deploy/kubernetes/kind.yaml'), 'utf8') +
+            `    extraPortMappings:\n      - containerPort: 30080\n        hostPort: ${ports.http}\n        listenAddress: "127.0.0.1"\n      - containerPort: 30443\n        hostPort: ${ports.https}\n        listenAddress: "127.0.0.1"\n`);
+        }
+        run(kind, ['create', 'cluster', '--name', cluster, '--config', config, '--kubeconfig', kubeconfig, '--wait', '180s'], { timeout: 300_000 });
       }
       // Unique version per build, including dirty working trees; never :latest.
       const revision = run('git', ['rev-parse', '--short=12', 'HEAD'], { capture: true }).trim();
@@ -217,20 +233,27 @@ try {
       k(['delete', 'job', 'bootstrap', '--ignore-not-found', '--wait=true', '--timeout=30s']);
       // Create the namespace before server-side schema/admission validation.
       k(['apply', '-f', 'deploy/kubernetes/overlays/local/namespace.yaml']);
+      if (tls) prepareTLS({ run, k, state });
       k(['apply', '--dry-run=server', '-f', '-'], { input: manifests });
       k(['apply', '-f', '-'], { input: manifests });
       rollout('statefulset/db');
       k(['wait', '--for=condition=complete', 'job/bootstrap', '--timeout=240s'], { timeout: 250_000 });
       rollout('deployment/backend');
       rollout('deployment/web');
-      if (smoke) await verify(manifests);
+      if (tls) {
+        k(['wait', '--for=condition=Programmed', 'gateway/shop', '--timeout=240s'], { timeout: 250_000 });
+        if (smoke) await verifyTLS({ k, json, sql, rollout, state, root, ports, directOrigin: await portForward('backend') });
+        else console.log(`HTTPS ready: https://moodle-shop.test:8443 (HTTP redirect: port 8080).\nMap moodle-shop.test to 127.0.0.1 and trust ${resolve(state, 'ca.crt')} in your browser.\nSee docs/local-https.md. Images: ${tag}`);
+      } else if (smoke) await verify(manifests);
       else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);
     }
   }
 } catch (error) {
   console.error(error);
   if (owned && existsSync(kubeconfig)) {
-    for (const args of [['get', 'pods,pvc,jobs'], ['get', 'events', '--sort-by=.lastTimestamp'], ['logs', 'job/bootstrap', '--tail=50'], ['logs', 'deployment/backend', '--tail=50']]) {
+    const diagnostics = [['get', 'pods,pvc,jobs'], ['get', 'events', '--sort-by=.lastTimestamp'], ['logs', 'job/bootstrap', '--tail=50'], ['logs', 'deployment/backend', '--tail=50']];
+    if (tls) diagnostics.push(['describe', 'gateway/shop'], ['describe', 'httproutes'], ['-n', 'envoy-gateway-system', 'logs', 'deployment/envoy-gateway', '--tail=50']);
+    for (const args of diagnostics) {
       try { k(args); } catch { /* Diagnostics cannot hide the original failure. */ }
     }
   }

@@ -1,5 +1,8 @@
 # Local Kubernetes
 
+For the HTTPS external entry point, use the [local TLS gateway profile](local-https.md).
+The port-forward profile below remains the baseline regression/development path.
+
 This development stack uses kind **v0.33.0**, Kubernetes **v1.34.11** (node image
 pinned by digest in `deploy/kubernetes/kind.yaml`), kubectl **1.34.x**, Docker
 with Linux containers, and Node **24**. Allow roughly 4 CPUs and 6 GiB of Docker

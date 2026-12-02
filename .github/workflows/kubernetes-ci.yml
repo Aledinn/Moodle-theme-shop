@@ -31,7 +31,7 @@ jobs:
   kubernetes:
     name: Validate manifests and smoke local cluster
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 70
     env:
       KUBE_TEST_CLUSTER: moodle-shop-test-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -67,6 +67,10 @@ jobs:
         run: node tools/kubernetes/local.mjs render > "$RUNNER_TEMP/shop-kubernetes.yaml"
       - name: Validate against API server and run bounded smoke
         run: node tools/kubernetes/local.mjs smoke
+      - name: Render HTTPS overlay
+        run: node tools/kubernetes/local.mjs tls-render > "$RUNNER_TEMP/shop-https.yaml"
+      - name: Verify trusted HTTPS gateway and API outage recovery
+        run: node tools/kubernetes/local.mjs tls-smoke
       - name: Remove only this run's test cluster if interrupted
         if: always()
         shell: bash

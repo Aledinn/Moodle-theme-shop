@@ -1,5 +1,8 @@
 # Moodle Theme Shop
 
+Local cluster deployment: [Kubernetes](docs/local-kubernetes.md) and
+[trusted HTTPS gateway](docs/local-https.md).
+
 Moodle Theme Shop is a work-in-progress proof of concept for a community-driven Moodle theme marketplace, combining a TypeScript Chrome extension for visually creating, applying, exporting, sharing, and installing custom Moodle themes with a Go API and CockroachDB-backed theme store.
 
 The project is experimental, incomplete, and primarily intended for learning and validating the idea rather than production use.

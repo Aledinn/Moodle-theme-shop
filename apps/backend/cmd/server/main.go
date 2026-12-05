@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"net"
+	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"moodle-theme-shop-backend/internal/server"
+	"moodle-theme-shop-backend/internal/telemetry"
 	"moodle-theme-shop-backend/internal/themes"
 )
 
@@ -37,12 +41,46 @@ func run() error {
 
 	router := themes.NewRouter(store)
 
-	s := server.New(config, router, store.CheckReady)
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
+	t := telemetry.New(db, logger)
+	s := server.New(config, router, t.CheckReady(store.CheckReady))
+	s.HTTP.Handler = t.Wrap(s.HTTP.Handler)
+	metricsAddr := os.Getenv("METRICS_ADDR")
+	if metricsAddr == "" {
+		metricsAddr = "127.0.0.1:9090"
+	}
+	ml, err := net.Listen("tcp", metricsAddr)
+	if err != nil {
+		db.Close()
+		return err
+	}
+	metrics := &http.Server{Handler: t.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if metrics.Shutdown(ctx) != nil {
+			metrics.Close()
+		}
+		ml.Close()
+	}()
+	runCtx, stopRun := context.WithCancel(signals)
+	defer stopRun()
+	metricsErr := make(chan error, 1)
+	go func() { err := metrics.Serve(ml); metricsErr <- err; stopRun() }()
 	listener, err := net.Listen("tcp", s.HTTP.Addr)
 	if err != nil {
 		db.Close()
 		return err
 	}
 	log.Printf("listening on %s", listener.Addr())
-	return s.Run(signals, listener, db.Close)
+	err = s.Run(runCtx, listener, db.Close)
+	select {
+	case e := <-metricsErr:
+		if e != http.ErrServerClosed {
+			return e
+		}
+	default:
+	}
+	return err
 }

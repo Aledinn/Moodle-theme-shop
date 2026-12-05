@@ -1,0 +1,100 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: shop-envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: local-proxy
+  namespace: moodle-shop-local
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: NodePort
+        externalTrafficPolicy: Cluster
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - port: 80
+                  nodePort: 30080
+                - port: 443
+                  nodePort: 30443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: shop
+  namespace: moodle-shop-local
+spec:
+  gatewayClassName: shop-envoy
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: local-proxy
+  listeners:
+    - name: http
+      hostname: moodle-shop.test
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces: {from: Same}
+    - name: https
+      hostname: moodle-shop.test
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: shop-tls
+      allowedRoutes:
+        namespaces: {from: Same}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: redirect
+  namespace: moodle-shop-local
+spec:
+  parentRefs:
+    - name: shop
+      sectionName: http
+  hostnames: [moodle-shop.test]
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            port: 8443
+            statusCode: 301
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: shop
+  namespace: moodle-shop-local
+spec:
+  parentRefs:
+    - name: shop
+      sectionName: https
+  hostnames: [moodle-shop.test]
+  rules:
+    # PathPrefix matches path elements: /api and /api/*, never /apix.
+    # No URLRewrite: Go must receive the original prefix and query string.
+    - matches:
+        - path: {type: PathPrefix, value: /api}
+      backendRefs:
+        - name: backend
+          port: 8080
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      backendRefs:
+        - name: web
+          port: 8080

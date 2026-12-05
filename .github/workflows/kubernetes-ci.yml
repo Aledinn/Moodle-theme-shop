@@ -71,6 +71,20 @@ jobs:
         run: node tools/kubernetes/local.mjs tls-render > "$RUNNER_TEMP/shop-https.yaml"
       - name: Verify trusted HTTPS gateway and API outage recovery
         run: node tools/kubernetes/local.mjs tls-smoke
+      - name: Validate operational rules and their healthy/outage states
+        run: |
+          docker run --rm --entrypoint promtool --mount "type=bind,src=$PWD/deploy/kubernetes/overlays/monitoring,dst=/config,readonly" -w /config prom/prometheus:v3.10.0 check config --syntax-only prometheus.yml
+          docker run --rm --entrypoint promtool --mount "type=bind,src=$PWD/deploy/kubernetes/overlays/monitoring,dst=/config,readonly" -w /config prom/prometheus:v3.10.0 test rules alerts.test.yml
+      - name: Verify metrics, provisioned dashboard and isolated database outage alerts
+        run: node tools/kubernetes/local.mjs tls-monitor-smoke
+      - name: Retain only bounded normal/outage/recovery metric evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: telemetry-evidence
+          path: .cache/kubernetes-evidence/*.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Remove only this run's test cluster if interrupted
         if: always()
         shell: bash

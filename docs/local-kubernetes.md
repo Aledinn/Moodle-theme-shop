@@ -1,6 +1,8 @@
 # Local Kubernetes
 
 For the HTTPS external entry point, use the [local TLS gateway profile](local-https.md).
+For API metrics, dashboards and controlled outage alerts, use the
+[local monitoring profile](observability.md).
 The port-forward profile below remains the baseline regression/development path.
 
 This development stack uses kind **v0.33.0**, Kubernetes **v1.34.11** (node image

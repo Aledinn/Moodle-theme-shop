@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -42,7 +42,7 @@ func (h *Handler) HandleThemes(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) getThemes(w http.ResponseWriter, r *http.Request) {
 	summaries, err := h.store.List(r.Context())
 	if err != nil {
-		log.Printf("list themes :%v", err)
+		slog.Error("list themes")
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -62,7 +62,7 @@ func (h *Handler) HandleThemeByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("get theme by ID: %v", err)
+		slog.Error("get theme by ID")
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -96,7 +96,7 @@ func (h *Handler) postTheme(w http.ResponseWriter, r *http.Request) {
 	created, err := h.store.Create(r.Context(), theme)
 
 	if err != nil {
-		log.Printf("inserting Theme: %v", err)
+		slog.Error("inserting Theme")
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -110,6 +110,6 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.WriteHeader(status)
 
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		log.Printf("encode JSON response: %v", err)
+		slog.Error("encode JSON response")
 	}
 }

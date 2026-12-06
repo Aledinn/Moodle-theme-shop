@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -67,7 +67,7 @@ func (h *Handler) HandleAPIThemes(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := h.store.ListPage(r.Context(), query.after, query.limit+1)
 	if err != nil {
-		log.Printf("list theme page: %v", err)
+		slog.Error("list theme page")
 		apiError(w, 500, "internal_error", "unable to list themes")
 		return
 	}
@@ -140,7 +140,7 @@ func (h *Handler) HandleAPITheme(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("get API theme: %v", err)
+		slog.Error("get API theme")
 		apiError(w, 500, "internal_error", "unable to load theme")
 		return
 	}
@@ -162,7 +162,7 @@ func (h *Handler) HandleAPITheme(w http.ResponseWriter, r *http.Request) {
 		err = themecontract.ValidatePortable(data)
 	}
 	if err != nil {
-		log.Printf("invalid portable theme %s: %v", id, err)
+		slog.Error("invalid portable theme")
 		apiError(w, 500, "invalid_theme", "stored theme cannot be downloaded as a portable theme")
 		return
 	}

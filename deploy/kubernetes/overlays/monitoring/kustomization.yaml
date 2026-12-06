@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: moodle-shop-local
+resources:
+  - ../local
+  - monitoring.yaml
+  - rbac.yaml
+configMapGenerator:
+  - name: prometheus-config
+    files: [prometheus.yml, alerts.yml]
+  - name: grafana-provisioning
+    files: [datasources.yml, dashboards.yml]
+  - name: shop-dashboard
+    files: [shop.json]
+patches:
+  - target: {kind: Deployment, name: backend}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/ports/-
+        value: {name: metrics, containerPort: 9090}
+      - op: add
+        path: /spec/template/spec/containers/0/env
+        value: [{name: METRICS_ADDR, value: ':9090'}]

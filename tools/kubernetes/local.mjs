@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { prepareTLS, verifyTLS, freeLoopbackPort } from './tls.mjs';
+import { verifyMonitoring, testAlertRules } from './monitoring.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const action = process.argv[2];
-assert.ok(['render', 'up', 'smoke', 'down', 'tls-render', 'tls-up', 'tls-smoke', 'tls-down'].includes(action), 'Usage: node tools/kubernetes/local.mjs [tls-]render|up|smoke|down');
+assert.match(action || '', /^(tls-|monitor-|tls-monitor-)?(render|up|smoke|down)$/, 'Usage: node tools/kubernetes/local.mjs [tls-|monitor-|tls-monitor-]render|up|smoke|down');
 const tls = action.startsWith('tls-');
-const operation = action.replace(/^tls-/, '');
+const monitoring = action.includes('monitor-');
+const operation = action.replace(/^(tls-monitor-|tls-|monitor-)/, '');
 const smoke = operation === 'smoke';
-const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : tls ? 'moodle-shop-tls' : 'moodle-shop-local';
+const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : tls && monitoring ? 'moodle-shop-tls-monitor' : tls ? 'moodle-shop-tls' : monitoring ? 'moodle-shop-monitor' : 'moodle-shop-local';
 assert.ok(!smoke || /^moodle-shop-test-[a-z0-9-]{1,35}$/.test(cluster), 'Test cluster must have a scoped moodle-shop-test-* name');
 const namespace = 'moodle-shop-local';
 const state = resolve(root, '.cache/kubernetes', cluster);
@@ -24,7 +26,7 @@ const kind = process.env.KIND_BIN || 'kind';
 const kubectl = process.env.KUBECTL_BIN || 'kubectl';
 const deadline = Date.now() + 30 * 60_000;
 let owned = false;
-let forward;
+const forwards = [];
 let browser;
 let cleaning = false;
 const ports = { http: 8080, https: 8443 };
@@ -58,10 +60,12 @@ async function runBrowserScript(script, env, timeout) {
 }
 
 function render(tag = '0.1.0-local') {
-  return run(kubectl, ['kustomize', `deploy/kubernetes/overlays/${tls ? 'tls' : 'local'}`], { capture: true })
+  let manifests = run(kubectl, ['kustomize', `deploy/kubernetes/overlays/${tls && monitoring ? 'tls-monitoring' : tls ? 'tls' : monitoring ? 'monitoring' : 'local'}`], { capture: true })
     .replaceAll('moodle-shop-api:0.1.0-local', `moodle-shop-api:${tag}`)
     .replaceAll('moodle-shop-web:0.1.0-local', `moodle-shop-web:${tag}`)
     .replace('port: 8443', `port: ${ports.https}`);
+  if (monitoring && smoke) manifests = testAlertRules(manifests);
+  return manifests;
 }
 
 function removeCluster() {
@@ -73,13 +77,14 @@ function removeCluster() {
   owned = false;
 }
 
-async function portForward(service = 'web') {
+async function portForward(service = 'web', port = 8080) {
   // Write directly to disk: synchronous kubectl waits must never fill a pipe
   // and block forwarding while browsers are making requests.
-  const log = resolve(state, 'port-forward.log');
+  const log = resolve(state, `port-forward-${service}.log`);
   const fd = openSync(log, 'w');
-  forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
-    'port-forward', '--address=127.0.0.1', `service/${service}`, ':8080'], { cwd: root, stdio: ['ignore', fd, fd] });
+  const forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
+    'port-forward', '--address=127.0.0.1', `service/${service}`, `:${port}`], { cwd: root, stdio: ['ignore', fd, fd] });
+  forwards.push(forward);
   closeSync(fd);
   let error;
   forward.on('error', value => { error = value; });
@@ -199,6 +204,11 @@ try {
     } else {
       if (tls) assert.match(run(process.env.OPENSSL_BIN || 'openssl', ['version'], { capture: true }), /^OpenSSL 3\./, 'Install OpenSSL 3.x');
       run('docker', ['info', '--format', '{{.ServerVersion}}']);
+      if (monitoring) {
+        const disk = statfsSync(root);
+        assert.ok(disk.bavail * disk.bsize >= 8 * 1024 ** 3,
+          'Monitoring bootstrap needs at least 8 GiB free on the workspace drive for images, archives and the local cluster; free space before retrying');
+      }
       if (clusters.includes(cluster)) {
         assert.ok(!smoke && existsSync(marker) && existsSync(kubeconfig), 'Refusing to modify a cluster without this command\'s ownership record');
         owned = true;
@@ -228,6 +238,21 @@ try {
       ]) run('docker', ['build', '-t', `${image}:${tag}`, '-f', dockerfile, context], { timeout: 600_000 });
       run(kind, ['load', 'docker-image', '--name', cluster, `moodle-shop-api:${tag}`, `moodle-shop-web:${tag}`], { timeout: 180_000 });
       const manifests = render(tag);
+      if (monitoring) {
+        // Pull before starting rollout deadlines, then load into kind. This also
+        // works where Docker can reach registries but nested nodes cannot.
+        const runtimeImages = [...new Set([...manifests.matchAll(/^\s+image: (\S+)$/gm)].map(match => match[1]))]
+          .filter(image => !image.startsWith('moodle-shop-'));
+        for (const image of runtimeImages) run('docker', ['pull', image], { timeout: 300_000 });
+        // Docker's containerd image store can retain a multi-platform index with
+        // only the host's blobs. Export just that platform for kind's importer.
+        const platform = run('docker', ['image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', runtimeImages[0]], { capture: true }).trim();
+        const archive = resolve(state, 'runtime-images.tar');
+        try {
+          run('docker', ['image', 'save', '--platform', platform, '-o', archive, ...runtimeImages], { timeout: 180_000 });
+          run(kind, ['load', 'image-archive', '--name', cluster, archive], { timeout: 240_000 });
+        } finally { rmSync(archive, { force: true }); }
+      }
       writeFileSync(resolve(state, 'resources.yaml'), manifests);
       // Existing Job templates are immutable; recreate just this namespace's Job.
       k(['delete', 'job', 'bootstrap', '--ignore-not-found', '--wait=true', '--timeout=30s']);
@@ -240,7 +265,12 @@ try {
       k(['wait', '--for=condition=complete', 'job/bootstrap', '--timeout=240s'], { timeout: 250_000 });
       rollout('deployment/backend');
       rollout('deployment/web');
-      if (tls) {
+      if (monitoring) {
+        if (tls) k(['wait', '--for=condition=Programmed', 'gateway/shop', '--timeout=240s'], { timeout: 250_000 });
+        for (const app of ['kube-state-metrics', 'prometheus', 'grafana']) rollout(`deployment/${app}`);
+        if (smoke) await verifyMonitoring({ k, json, sql, rollout, portForward, state, root, tls, ports });
+        else console.log(`Monitoring ready in ${cluster}. See docs/observability.md for loopback port-forwards, retention, alerts and validation.`);
+      } else if (tls) {
         k(['wait', '--for=condition=Programmed', 'gateway/shop', '--timeout=240s'], { timeout: 250_000 });
         if (smoke) await verifyTLS({ k, json, sql, rollout, state, root, ports, directOrigin: await portForward('backend') });
         else console.log(`HTTPS ready: https://moodle-shop.test:8443 (HTTP redirect: port 8080).\nMap moodle-shop.test to 127.0.0.1 and trust ${resolve(state, 'ca.crt')} in your browser.\nSee docs/local-https.md. Images: ${tag}`);
@@ -260,7 +290,7 @@ try {
   process.exitCode = 1;
 } finally {
   try { await browser?.close(); } catch (error) { console.error('Browser cleanup failed:', error); process.exitCode = 1; }
-  if (forward) {
+  for (const forward of forwards) {
     forward.kill();
     await Promise.race([new Promise(done => forward.once('exit', done)), delay(5000)]);
   }

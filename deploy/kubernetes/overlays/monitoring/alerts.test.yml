@@ -1,0 +1,56 @@
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+tests:
+  - name: healthy serving replica and normal traffic
+    interval: 15s
+    input_series:
+      - series: 'shop_http_requests_total{route="/api/themes",status="200"}'
+        values: '0+10x24'
+      - series: 'shop_http_requests_total{route="/api/themes",status="500"}'
+        values: '0+0x24'
+      - series: 'kube_deployment_status_replicas_available{namespace="moodle-shop-local",deployment="backend"}'
+        values: '1+0x24'
+      - series: 'shop_database_ready{job="api"}'
+        values: '1+0x24'
+      - series: 'up{job="api"}'
+        values: '1+0x24'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: ShopSustainedErrors, exp_alerts: []}
+      - {eval_time: 5m, alertname: ShopServingReplicasUnavailable, exp_alerts: []}
+      - {eval_time: 5m, alertname: ShopDatabaseNotReady, exp_alerts: []}
+      - {eval_time: 5m, alertname: ShopAPITelemetryMissing, exp_alerts: []}
+  - name: sustained errors use operational threshold and hold
+    interval: 15s
+    input_series:
+      - series: 'shop_http_requests_total{route="/api/themes",status="500"}'
+        values: '0+10x24'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: ShopSustainedErrors, exp_alerts: []}
+      - eval_time: 3m
+        alertname: ShopSustainedErrors
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 'API 5xx fraction above 10% for 2 minutes (5-minute rate)'}
+  - name: database outage and unavailable serving replica recover
+    interval: 15s
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="moodle-shop-local",deployment="backend"}'
+        values: '0+0x8 1+0x16'
+      - series: 'shop_database_ready{job="api"}'
+        values: '0+0x8 1+0x16'
+      - series: 'up{job="api"}'
+        values: '1+0x24'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: ShopServingReplicasUnavailable, exp_alerts: []}
+      - eval_time: 2m
+        alertname: ShopServingReplicasUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: moodle-shop-local, deployment: backend, severity: critical}
+            exp_annotations: {summary: 'No available API serving replicas for 1 minute'}
+      - eval_time: 2m
+        alertname: ShopDatabaseNotReady
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 'API database readiness check failing for 1 minute'}
+      - {eval_time: 4m, alertname: ShopServingReplicasUnavailable, exp_alerts: []}
+      - {eval_time: 4m, alertname: ShopDatabaseNotReady, exp_alerts: []}

@@ -72,9 +72,9 @@ function render(tag = '0.1.0-local') {
   if (replicaExperiment) {
     // Kubernetes selects an endpoint per upstream TCP connection. Open a new
     // connection per request so a serial workload can sample the Service.
-    const upstream = /^( +)(server backend:8080;)$/m;
-    assert.match(manifests, upstream, 'Expected Nginx backend upstream in the replica experiment');
-    manifests = manifests.replace(upstream, '$1$2\n$1keepalive 0;');
+    const upstream = 'server backend:8080;';
+    assert.ok(manifests.includes(upstream), 'Expected Nginx backend upstream in the replica experiment');
+    manifests = manifests.replace(upstream, `keepalive 0; ${upstream}`);
   }
   return manifests;
 }

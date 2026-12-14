@@ -69,14 +69,29 @@ function render(tag = '0.1.0-local') {
     .replaceAll('moodle-shop-web:0.1.0-local', `moodle-shop-web:${tag}`)
     .replace('port: 8443', `port: ${ports.https}`);
   if (monitoring && smoke) manifests = testAlertRules(manifests);
-  if (replicaExperiment) {
-    // Kubernetes selects an endpoint per upstream TCP connection. Open a new
-    // connection per request so a serial workload can sample the Service.
-    const upstream = 'server backend:8080;';
-    assert.ok(manifests.includes(upstream), 'Expected Nginx backend upstream in the replica experiment');
-    manifests = manifests.replace(upstream, `keepalive 0; ${upstream}`);
-  }
   return manifests;
+}
+
+function configureReplicaGateway() {
+  const web = json(['get', 'deployment', 'web']);
+  const configName = web.spec.template.spec.volumes.find(volume => volume.name === 'nginx').configMap.name;
+  const config = json(['get', 'configmap', configName]);
+  // Kubernetes selects an endpoint per upstream TCP connection. Open a new
+  // connection per request so a serial workload can sample the Service.
+  const upstream = 'server backend:8080;';
+  const original = config.data['default.conf'];
+  assert.ok(original.includes(upstream), 'Expected Nginx backend upstream in the replica experiment');
+  const patch = { data: { 'default.conf': original.replace(upstream, `keepalive 0; ${upstream}`) } };
+  const patchFile = resolve(state, 'replica-gateway-patch.json');
+  writeFileSync(patchFile, JSON.stringify(patch));
+  k(['patch', 'configmap', configName, '--type=merge', '--patch-file', patchFile]);
+  k(['rollout', 'restart', 'deployment/web']);
+  rollout('deployment/web');
+  const active = json(['get', 'pods', '-l', 'app=web']).items.filter(pod =>
+    !pod.metadata.deletionTimestamp && pod.status.conditions?.some(condition =>
+      condition.type === 'Ready' && condition.status === 'True'));
+  assert.equal(active.length, 1, 'Expected one ready gateway pod for the replica experiment');
+  return active[0].metadata.name;
 }
 
 function removeCluster() {
@@ -91,7 +106,7 @@ function removeCluster() {
 async function portForward(service = 'web', port = 8080) {
   // Write directly to disk: synchronous kubectl waits must never fill a pipe
   // and block forwarding while browsers are making requests.
-  const log = resolve(state, `port-forward-${service.replace('/', '-')}.log`);
+  const log = resolve(state, `port-forward-${forwards.length}-${service.replace('/', '-')}.log`);
   const fd = openSync(log, 'w');
   const forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
     'port-forward', '--address=127.0.0.1', service.includes('/') ? service : `service/${service}`, `:${port}`], { cwd: root, stdio: ['ignore', fd, fd] });
@@ -288,13 +303,14 @@ try {
       } else if (smoke) {
         if (!replicaOnly) await verify(manifests);
         if (replicaExperiment) {
+          const gateway = configureReplicaGateway();
           const fixture = JSON.parse(readFileSync(resolve(root, 'contracts/theme/fixtures/valid/editor-export.json'), 'utf8'));
           const command = args => new Promise((done, reject) => {
             execFile(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`,
               '--request-timeout=15s', '-n', namespace, ...args], { cwd: root, timeout: 20_000 },
             (error, stdout) => error ? reject(error) : done(stdout));
           });
-          await verifyReplicas({ k, json, sql, rollout, portForward, command, fixture,
+          await verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, fixture,
             output: resolve(root, '.cache/kubernetes-replica-evidence', cluster),
             full: replicaMode === 'replica-full' });
         }
@@ -314,6 +330,7 @@ try {
 } finally {
   try { await browser?.close(); } catch (error) { console.error('Browser cleanup failed:', error); process.exitCode = 1; }
   for (const forward of forwards) {
+    if (forward.exitCode !== null || forward.signalCode !== null) continue;
     forward.kill();
     await Promise.race([new Promise(done => forward.once('exit', done)), delay(5000)]);
   }

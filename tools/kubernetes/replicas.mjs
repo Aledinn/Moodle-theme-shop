@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { generateLoad, seedSQL } from './replica-load.mjs';
 
-export async function verifyReplicas({ k, json, sql, rollout, portForward, command, fixture, output, full }) {
+export async function verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, fixture, output, full }) {
   const options = { rate: full ? 40 : 10, seconds: full ? 30 : 8, timeoutMs: 2000, maxInFlight: 64 };
   const warmupSeconds = full ? 10 : 2;
-  const origin = await portForward();
+  const origin = await portForward(`pod/${gateway}`);
   const pods = () => json(['get', 'pods', '-l', 'app=backend']).items.filter(pod =>
     !pod.metadata.deletionTimestamp && pod.status.conditions?.some(condition =>
       condition.type === 'Ready' && condition.status === 'True'));
@@ -15,8 +15,8 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
     name: node.metadata.name, capacity: node.status.capacity, allocatable: node.status.allocatable,
     kubeletVersion: node.status.nodeInfo.kubeletVersion,
   }));
-  const gatewayImages = json(['get', 'pods', '-l', 'app=web']).items.flatMap(pod =>
-    pod.status.containerStatuses.map(({ image, imageID }) => ({ image, imageID })));
+  const gatewayImages = json(['get', 'pod', gateway]).status.containerStatuses
+    .map(({ image, imageID }) => ({ image, imageID }));
   const evidence = { options, warmupSeconds, keepAlive: { clientToGateway: true, gatewayToBackend: false },
     cache: 'Retained dataset with repeated warmup; no cache flush.', nodes, gatewayImages, runs: {} };
   const save = (file, value) => writeFileSync(resolve(output, file), JSON.stringify(value, null, 2));

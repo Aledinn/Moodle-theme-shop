@@ -117,7 +117,7 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
     if (full && budgets[name]?.maxRecoveryMs) {
       const { maxErrorFraction, maxRecoveryMs } = budgets[name];
       if (maxErrorFraction !== undefined) {
-        assert.ok(1 - result.successful / result.offered <= maxErrorFraction, `${name}: errors over budget`);
+        assert.ok((result.offered - result.successful) / result.offered <= maxErrorFraction, `${name}: errors over budget`);
       }
       if (lastError) {
         assert.ok(sustainedRecovery && sustainedRecovery.launchedMs - measured.actionStartedMs <= maxRecoveryMs,

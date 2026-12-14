@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -8,9 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { prepareTLS, verifyTLS, freeLoopbackPort } from './tls.mjs';
 import { verifyMonitoring, testAlertRules } from './monitoring.mjs';
+import { verifyReplicas } from './replicas.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const action = process.argv[2];
+const replicaMode = process.argv[2];
+const replicaOnly = ['replica-smoke', 'replica-full'].includes(replicaMode);
+const action = replicaOnly ? 'smoke' : replicaMode;
 assert.match(action || '', /^(tls-|monitor-|tls-monitor-)?(render|up|smoke|down)$/, 'Usage: node tools/kubernetes/local.mjs [tls-|monitor-|tls-monitor-]render|up|smoke|down');
 const tls = action.startsWith('tls-');
 const monitoring = action.includes('monitor-');
@@ -80,10 +83,10 @@ function removeCluster() {
 async function portForward(service = 'web', port = 8080) {
   // Write directly to disk: synchronous kubectl waits must never fill a pipe
   // and block forwarding while browsers are making requests.
-  const log = resolve(state, `port-forward-${service}.log`);
+  const log = resolve(state, `port-forward-${service.replace('/', '-')}.log`);
   const fd = openSync(log, 'w');
   const forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
-    'port-forward', '--address=127.0.0.1', `service/${service}`, `:${port}`], { cwd: root, stdio: ['ignore', fd, fd] });
+    'port-forward', '--address=127.0.0.1', service.includes('/') ? service : `service/${service}`, `:${port}`], { cwd: root, stdio: ['ignore', fd, fd] });
   forwards.push(forward);
   closeSync(fd);
   let error;
@@ -274,8 +277,20 @@ try {
         k(['wait', '--for=condition=Programmed', 'gateway/shop', '--timeout=240s'], { timeout: 250_000 });
         if (smoke) await verifyTLS({ k, json, sql, rollout, state, root, ports, directOrigin: await portForward('backend') });
         else console.log(`HTTPS ready: https://moodle-shop.test:8443 (HTTP redirect: port 8080).\nMap moodle-shop.test to 127.0.0.1 and trust ${resolve(state, 'ca.crt')} in your browser.\nSee docs/local-https.md. Images: ${tag}`);
-      } else if (smoke) await verify(manifests);
-      else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);
+      } else if (smoke) {
+        if (!replicaOnly) await verify(manifests);
+        if (replicaOnly || process.env.KUBE_REPLICA_SMOKE === '1') {
+          const fixture = JSON.parse(readFileSync(resolve(root, 'contracts/theme/fixtures/valid/editor-export.json'), 'utf8'));
+          const command = args => new Promise((done, reject) => {
+            execFile(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`,
+              '--request-timeout=15s', '-n', namespace, ...args], { cwd: root, timeout: 20_000 },
+            (error, stdout) => error ? reject(error) : done(stdout));
+          });
+          await verifyReplicas({ k, json, sql, rollout, portForward, command, fixture,
+            output: resolve(root, '.cache/kubernetes-replica-evidence', cluster),
+            full: replicaMode === 'replica-full' });
+        }
+      } else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);
     }
   }
 } catch (error) {

@@ -65,7 +65,11 @@ jobs:
         working-directory: apps/web
       - name: Render Kustomize overlay
         run: node tools/kubernetes/local.mjs render > "$RUNNER_TEMP/shop-kubernetes.yaml"
+      - name: Test the replica load generator
+        run: node --test tools/kubernetes/replica-load.test.mjs
       - name: Validate against API server and run bounded smoke
+        env:
+          KUBE_REPLICA_SMOKE: '1'
         run: node tools/kubernetes/local.mjs smoke
       - name: Render HTTPS overlay
         run: node tools/kubernetes/local.mjs tls-render > "$RUNNER_TEMP/shop-https.yaml"
@@ -83,6 +87,14 @@ jobs:
         with:
           name: telemetry-evidence
           path: .cache/kubernetes-evidence/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Retain replica load evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: replica-load-evidence
+          path: .cache/kubernetes-replica-evidence/
           if-no-files-found: ignore
           retention-days: 7
       - name: Remove only this run's test cluster if interrupted

@@ -19,6 +19,7 @@ const tls = action.startsWith('tls-');
 const monitoring = action.includes('monitor-');
 const operation = action.replace(/^(tls-monitor-|tls-|monitor-)/, '');
 const smoke = operation === 'smoke';
+const replicaExperiment = smoke && !tls && !monitoring && (replicaOnly || process.env.KUBE_REPLICA_SMOKE === '1');
 const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : tls && monitoring ? 'moodle-shop-tls-monitor' : tls ? 'moodle-shop-tls' : monitoring ? 'moodle-shop-monitor' : 'moodle-shop-local';
 assert.ok(!smoke || /^moodle-shop-test-[a-z0-9-]{1,35}$/.test(cluster), 'Test cluster must have a scoped moodle-shop-test-* name');
 const namespace = 'moodle-shop-local';
@@ -68,6 +69,13 @@ function render(tag = '0.1.0-local') {
     .replaceAll('moodle-shop-web:0.1.0-local', `moodle-shop-web:${tag}`)
     .replace('port: 8443', `port: ${ports.https}`);
   if (monitoring && smoke) manifests = testAlertRules(manifests);
+  if (replicaExperiment) {
+    // Kubernetes selects an endpoint per upstream TCP connection. Open a new
+    // connection per request so a serial workload can sample the Service.
+    const upstream = /^( +)(server backend:8080;)$/m;
+    assert.match(manifests, upstream, 'Expected Nginx backend upstream in the replica experiment');
+    manifests = manifests.replace(upstream, '$1$2\n$1keepalive 0;');
+  }
   return manifests;
 }
 
@@ -279,7 +287,7 @@ try {
         else console.log(`HTTPS ready: https://moodle-shop.test:8443 (HTTP redirect: port 8080).\nMap moodle-shop.test to 127.0.0.1 and trust ${resolve(state, 'ca.crt')} in your browser.\nSee docs/local-https.md. Images: ${tag}`);
       } else if (smoke) {
         if (!replicaOnly) await verify(manifests);
-        if (replicaOnly || process.env.KUBE_REPLICA_SMOKE === '1') {
+        if (replicaExperiment) {
           const fixture = JSON.parse(readFileSync(resolve(root, 'contracts/theme/fixtures/valid/editor-export.json'), 'utf8'));
           const command = args => new Promise((done, reject) => {
             execFile(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`,

@@ -17,7 +17,8 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
   }));
   const gatewayImages = json(['get', 'pods', '-l', 'app=web']).items.flatMap(pod =>
     pod.status.containerStatuses.map(({ image, imageID }) => ({ image, imageID })));
-  const evidence = { options, warmupSeconds, keepAlive: true, cache: 'Retained dataset with repeated warmup; no cache flush.', nodes, gatewayImages, runs: {} };
+  const evidence = { options, warmupSeconds, keepAlive: { clientToGateway: true, gatewayToBackend: false },
+    cache: 'Retained dataset with repeated warmup; no cache flush.', nodes, gatewayImages, runs: {} };
   const save = (file, value) => writeFileSync(resolve(output, file), JSON.stringify(value, null, 2));
   mkdirSync(output, { recursive: true });
   sql(seedSQL(fixture));
@@ -93,6 +94,7 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
   await run('one-replica');
   k(['scale', 'deployment/backend', '--replicas=2']);
   rollout('deployment/backend');
+  await waitForEndpoints('backend', 2);
   assert.equal(pods().length, 2);
   await run('two-replicas');
   if (full) {

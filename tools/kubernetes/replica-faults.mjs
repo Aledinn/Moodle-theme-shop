@@ -39,23 +39,25 @@ export async function checkReadiness({ patch, command, run, snapshot, readyNames
         const names = await readyNames('backend');
         return names.length === 1 && names[0] === survivor;
       });
-      // Allow kube-proxy to apply the EndpointSlice update before measuring.
+      const endpointRemovedMs = elapsedMs();
+      // Capture routing after EndpointSlice propagation and require a clean
+      // sustained traffic window before the target's readiness is restored.
       await delay(2000);
-      const convergedMs = elapsedMs();
       const [targetBefore, peerBefore] = await Promise.all([targetMetrics(), peerMetrics()]);
-      await delay(4000);
+      const observedFromMs = elapsedMs();
+      await delay(10_000);
       const [targetAfter, peerAfter] = await Promise.all([targetMetrics(), peerMetrics()]);
-      return { target, survivor, convergedMs, observedUntilMs: elapsedMs(),
+      return { target, survivor, endpointRemovedMs, observedFromMs, observedUntilMs: elapsedMs(),
         targetRequests: targetAfter.requests - targetBefore.requests,
         survivorRequests: peerAfter.requests - peerBefore.requests };
     } finally {
       await setGate(target, 'True');
     }
   }, undefined, ({ samples, actionResult }) => {
-    const { convergedMs, observedUntilMs, targetRequests, survivorRequests } = actionResult;
-    const window = samples.filter(sample => sample.launchedMs >= convergedMs && sample.launchedMs < observedUntilMs);
-    assert.ok(window.length > 0 && window.every(sample => sample.status === 200 && !sample.error),
-      'expected successful traffic after readiness convergence');
+    const { observedUntilMs, targetRequests, survivorRequests } = actionResult;
+    const window = samples.filter(sample => sample.dueMs >= observedUntilMs - 5000 && sample.dueMs < observedUntilMs);
+    assert.ok(window.length >= 200 && window.every(sample => sample.status === 200 && !sample.error),
+      'expected five seconds of successful traffic before restoring readiness');
     assert.equal(targetRequests, 0, 'unready target received successful Service-routed traffic after convergence');
     assert.ok(survivorRequests > 0, 'expected Service traffic at the peer after convergence');
   });

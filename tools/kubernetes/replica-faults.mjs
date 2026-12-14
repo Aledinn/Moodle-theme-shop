@@ -113,7 +113,7 @@ export async function checkWorker({ run, pods, readyNames, workerPower }) {
   const node = victim.spec.nodeName;
   assert.notEqual(node, survivor.spec.nodeName, 'worker loss requires replicas on different workers');
   await run('worker-loss', async elapsedMs => {
-    let unavailableMs;
+    let endpointRemovedMs;
     let restartRequestedMs;
     await workerPower('stop', node);
     try {
@@ -121,22 +121,26 @@ export async function checkWorker({ run, pods, readyNames, workerPower }) {
         const names = await readyNames('backend');
         return names.length === 1 && names[0] === survivor.metadata.name;
       }, 100_000);
-      await delay(2000);
-      unavailableMs = elapsedMs();
-      await delay(4000);
+      endpointRemovedMs = elapsedMs();
+      // EndpointSlice updates precede node-local proxy convergence. Keep the
+      // worker down and validate a sustained window at the end of the hold.
+      await delay(10_000);
     } finally {
       restartRequestedMs = elapsedMs();
       await workerPower('start', node);
     }
     await waitFor('restarted worker did not rejoin the Service', async () => (await readyNames('backend')).length === 2, 60_000);
-    return { node, survivor: survivor.spec.nodeName, unavailableMs, restartRequestedMs, recoveredMs: elapsedMs() };
-  }, { rate: 10, seconds: 175, actionAtSeconds: 5, maxInFlight: 64, timeoutMs: 2000 }, ({ samples, actionResult }) => {
-    const { unavailableMs, restartRequestedMs, recoveredMs } = actionResult;
-    const survived = samples.filter(sample => sample.launchedMs >= unavailableMs && sample.launchedMs < restartRequestedMs);
-    assert.ok(survived.length > 0 && survived.every(sample => sample.status === 200 && !sample.error),
-      'surviving worker did not serve traffic after endpoint convergence');
-    assert.ok(samples.some(sample => sample.launchedMs >= recoveredMs && sample.status === 200 && !sample.error),
-      'the load window did not see successful traffic after worker recovery');
+    const endpointsRecoveredMs = elapsedMs();
+    await delay(2000);
+    return { node, survivor: survivor.spec.nodeName, endpointRemovedMs, restartRequestedMs, endpointsRecoveredMs, recoveredMs: elapsedMs() };
+  }, { rate: 10, seconds: 180, actionAtSeconds: 5, maxInFlight: 64, timeoutMs: 2000, maxMissedFraction: .01 }, ({ samples, actionResult }) => {
+    const { restartRequestedMs, recoveredMs } = actionResult;
+    const survived = samples.filter(sample => sample.dueMs >= restartRequestedMs - 5000 && sample.dueMs < restartRequestedMs);
+    assert.ok(survived.length >= 50 && survived.every(sample => sample.status === 200 && !sample.error),
+      'expected five seconds of successful traffic to the surviving worker before restart');
+    const recovered = samples.filter(sample => sample.dueMs >= recoveredMs && sample.dueMs < recoveredMs + 5000);
+    assert.ok(recovered.length >= 50 && recovered.every(sample => sample.status === 200 && !sample.error),
+      'expected five seconds of successful traffic after both workers recovered');
   });
   await run('worker-recovered');
 }

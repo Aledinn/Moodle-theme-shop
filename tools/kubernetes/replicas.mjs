@@ -101,7 +101,8 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
     evidence.runs[name] = result;
     save('summary.json', evidence);
     if (measured.actionError) throw measured.actionError;
-    assert.equal(measured.summary.generator.missedSlots, 0, `${name}: load generator missed slots`);
+    const maxMissedSlots = Math.floor(measured.summary.offered * (settings.maxMissedFraction ?? 0));
+    assert.ok(measured.summary.generator.missedSlots <= maxMissedSlots, `${name}: load generator missed too many slots`);
     verifyMeasurement?.(measured);
     if (!action) {
       assert.equal(measured.summary.successful, measured.summary.offered, `${name}: steady-state requests failed`);

@@ -79,8 +79,8 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
     return result;
   }
 
-  async function waitForEndpoints(service, count) {
-    const until = performance.now() + 45_000;
+  async function waitForEndpoints(service, count, timeoutMs = 45_000) {
+    const until = performance.now() + timeoutMs;
     do {
       const { items } = JSON.parse(await command(['get', 'endpointslices', '-l',
         `kubernetes.io/service-name=${service}`, '-o', 'json']));
@@ -111,7 +111,9 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
       await command(['scale', 'statefulset/db', '--replicas=0']);
       try {
         await waitForEndpoints('db', 0);
-        await waitForEndpoints('backend', 0);
+        // CockroachDB may serve existing connections throughout its 60s pod
+        // termination grace period, before API readiness starts failing.
+        await waitForEndpoints('backend', 0, 80_000);
         unavailableMs = elapsedMs();
         await delay(3000);
       } finally {
@@ -120,7 +122,7 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
       }
       await waitForEndpoints('backend', 2);
       return { unavailableMs, restoreRequestedMs, endpointsRecoveredMs: elapsedMs() };
-    }, { ...options, seconds: 100, actionAtSeconds: 5 }, ({ samples, actionResult }) => {
+    }, { ...options, seconds: 150, actionAtSeconds: 5, maxInFlight: 128 }, ({ samples, actionResult }) => {
       const { unavailableMs, restoreRequestedMs, endpointsRecoveredMs } = actionResult;
       assert.ok(samples.some(sample => sample.launchedMs >= unavailableMs && sample.launchedMs < restoreRequestedMs &&
         sample.status >= 500 && sample.status < 600), 'expected HTTP 5xx while both Services had zero ready endpoints');

@@ -18,7 +18,7 @@ export function seedSQL(fixture) {
 
 export async function generateLoad(origin, { rate, seconds, timeoutMs, maxInFlight, actionAtSeconds = Math.floor(seconds / 3) }, onStart) {
   assert.ok(Number.isInteger(rate) && rate > 0 && rate <= 500);
-  assert.ok(Number.isInteger(seconds) && seconds > 0 && seconds <= 120);
+  assert.ok(Number.isInteger(seconds) && seconds > 0 && seconds <= 180);
   const target = new URL(origin);
   assert.equal(target.hostname, '127.0.0.1');
   const agent = new Agent({ keepAlive: true, maxSockets: maxInFlight });

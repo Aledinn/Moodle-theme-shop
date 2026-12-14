@@ -3,8 +3,18 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { generateLoad, seedSQL } from './replica-load.mjs';
+import { checkDrain, checkReadiness, checkWorker, placeWorkers, waitFor } from './replica-faults.mjs';
 
-export async function verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, fixture, output, full }) {
+// Fixed before the validating run, using the initial measured 40 req/s run.
+const budgets = {
+  steady: { minSuccessfulRps: 39.5, maxP95Ms: 25, maxP99Ms: 50 },
+  'delete-pod': { maxErrorFraction: .01, maxRecoveryMs: 15_000 },
+  rollout: { maxErrorFraction: .10, maxRecoveryMs: 18_000 },
+  rollback: { maxErrorFraction: .10, maxRecoveryMs: 18_000 },
+  'database-unavailable': { maxRecoveryMs: 120_000 },
+};
+
+export async function verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, patch, fixture, output, full, workerPower }) {
   const options = { rate: full ? 40 : 10, seconds: full ? 30 : 8, timeoutMs: 2000, maxInFlight: 64 };
   const warmupSeconds = full ? 10 : 2;
   const origin = await portForward(`pod/${gateway}`);
@@ -17,50 +27,64 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
   }));
   const gatewayImages = json(['get', 'pod', gateway]).status.containerStatuses
     .map(({ image, imageID }) => ({ image, imageID }));
-  const evidence = { options, warmupSeconds, keepAlive: { clientToGateway: true, gatewayToBackend: false },
+  const evidence = { options, warmupSeconds, profile: workerPower ? 'multi-worker' : 'single-node',
+    budgets: full ? budgets : null, keepAlive: { clientToGateway: true, gatewayToBackend: false },
     cache: 'Retained dataset with repeated warmup; no cache flush.', nodes, gatewayImages, runs: {} };
   const save = (file, value) => writeFileSync(resolve(output, file), JSON.stringify(value, null, 2));
+  const metricOrigins = new Map();
   mkdirSync(output, { recursive: true });
   sql(seedSQL(fixture));
+  if (workerPower) await placeWorkers(patch, rollout);
 
   async function snapshot(pod) {
-    const metrics = await portForward(`pod/${pod.metadata.name}`, 9090);
+    const { uid, name } = pod.metadata;
+    if (!metricOrigins.has(uid)) metricOrigins.set(uid, portForward(`pod/${name}`, 9090));
+    const metrics = await metricOrigins.get(uid);
     return async () => {
       const response = await fetch(`${metrics}/metrics`, { signal: AbortSignal.timeout(3000) });
       assert.equal(response.status, 200);
       const body = await response.text();
       const scalar = metric => Number(body.match(new RegExp(`^${metric} (\\S+)$`, 'm'))?.[1]);
+      const requestCounters = [...body.matchAll(/^shop_http_requests_total\{[^\n]*route="\/api\/[^"]*"[^\n]*status="([^"]*)"[^\n]*\} (\S+)$/gm)];
       return {
-        requests: [...body.matchAll(/^shop_http_requests_total\{[^\n]*route="\/api\/[^"]*"[^\n]*status="200"[^\n]*\} (\S+)$/gm)]
-          .reduce((sum, match) => sum + Number(match[1]), 0),
+        requests: requestCounters.reduce((sum, match) => sum + Number(match[2]), 0),
+        successful: requestCounters.filter(match => match[1] === '200').reduce((sum, match) => sum + Number(match[2]), 0),
         cpuSeconds: scalar('process_cpu_seconds_total'), rssBytes: scalar('process_resident_memory_bytes'),
       };
     };
+  }
+
+  async function processSamples(ready) {
+    return Promise.all(ready.map(async pod => {
+      const read = await snapshot(pod);
+      return { pod: pod.metadata.name, uid: pod.metadata.uid, ...(await read()) };
+    }));
   }
 
   async function run(name, action, settings = options, verifyMeasurement) {
     const warmup = await generateLoad(origin, { ...options, seconds: warmupSeconds });
     save(`${name}-warmup.json`, warmup);
     const ready = pods();
-    const probes = action ? [] : await Promise.all(ready.map(snapshot));
-    const before = await Promise.all(probes.map(read => read()));
+    const before = await processSamples(ready);
     const measured = await generateLoad(origin, settings, action);
     save(`${name}.json`, measured.samples);
-    const after = await Promise.all(probes.map(read => read()));
+    const after = await processSamples(action ? pods() : ready);
     const replicas = ready.map((pod, index) => {
       const { image, imageID } = pod.status.containerStatuses[0];
       return {
         name: pod.metadata.name, uid: pod.metadata.uid, image, imageID,
         resources: pod.spec.containers[0].resources,
-        successfulRequestDelta: action ? null : after[index].requests - before[index].requests,
+        node: pod.spec.nodeName,
+        successfulRequestDelta: action ? null : after[index].successful - before[index].successful,
         cpuSecondsDelta: action ? null : after[index].cpuSeconds - before[index].cpuSeconds,
-        rssBytesBefore: before[index]?.rssBytes, rssBytesAfter: after[index]?.rssBytes,
+        rssBytesBefore: before[index]?.rssBytes, rssBytesAfter: action ? null : after[index]?.rssBytes,
       };
     });
     const firstError = measured.samples.find(sample => sample.error || sample.status !== 200);
     const lastError = measured.samples.findLast(sample => sample.error || sample.status !== 200);
     const sustainedRecovery = lastError && measured.samples.find(sample => sample.dueMs > lastError.dueMs && !sample.error && sample.status === 200);
-    const result = { ...measured.summary, settings, replicas, firstErrorMs: firstError?.launchedMs ?? null,
+    const result = { ...measured.summary, settings, replicas, processSamples: { before, after },
+      firstErrorMs: firstError?.launchedMs ?? null,
       lastErrorMs: lastError?.launchedMs ?? null, sustainedRecoveryMs: sustainedRecovery?.launchedMs ?? null,
       actionStartedMs: measured.actionStartedMs, actionFinishedMs: measured.actionFinishedMs,
       actionResult: measured.actionResult,
@@ -76,19 +100,33 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
       assert.ok(replicas.every(pod => Number.isFinite(pod.cpuSecondsDelta) && Number.isFinite(pod.rssBytesAfter)),
         `${name}: missing process resource metrics`);
     }
+    if (full && !action) {
+      assert.ok(result.successfulRps >= budgets.steady.minSuccessfulRps, `${name}: successful throughput under budget`);
+      assert.ok(result.latencyMs.p95 <= budgets.steady.maxP95Ms, `${name}: p95 over budget`);
+      assert.ok(result.latencyMs.p99 <= budgets.steady.maxP99Ms, `${name}: p99 over budget`);
+    }
+    if (full && budgets[name]?.maxRecoveryMs) {
+      const { maxErrorFraction, maxRecoveryMs } = budgets[name];
+      if (maxErrorFraction !== undefined) {
+        assert.ok(1 - result.successful / result.offered <= maxErrorFraction, `${name}: errors over budget`);
+      }
+      if (lastError) {
+        assert.ok(sustainedRecovery && sustainedRecovery.launchedMs - measured.actionStartedMs <= maxRecoveryMs,
+          `${name}: recovery exceeded budget or measurement window`);
+      }
+    }
     return result;
   }
 
-  async function waitForEndpoints(service, count, timeoutMs = 45_000) {
-    const until = performance.now() + timeoutMs;
-    do {
-      const { items } = JSON.parse(await command(['get', 'endpointslices', '-l',
-        `kubernetes.io/service-name=${service}`, '-o', 'json']));
-      if (items.flatMap(slice => slice.endpoints).filter(endpoint => endpoint.conditions.ready).length === count) return;
-      await delay(500);
-    } while (performance.now() < until);
-    throw new Error(`${service} did not converge to ${count} ready endpoints`);
+  async function readyNames(service) {
+    const { items } = JSON.parse(await command(['get', 'endpointslices', '-l',
+      `kubernetes.io/service-name=${service}`, '-o', 'json']));
+    return items.flatMap(slice => slice.endpoints).filter(endpoint => endpoint.conditions.ready)
+      .map(endpoint => endpoint.targetRef?.name);
   }
+  const waitForEndpoints = (service, count, timeoutMs) =>
+    waitFor(`${service} did not converge to ${count} ready endpoints`,
+      async () => (await readyNames(service)).length === count, timeoutMs);
 
   // Fixed per-pod budgets isolate the effect of adding capacity. Total budgets double.
   await run('one-replica');
@@ -133,6 +171,9 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
     rollout('statefulset/db');
     k(['wait', '--for=condition=ready', 'pod', '-l', 'app=backend', '--timeout=120s'], { timeout: 130_000 });
     await run('recovered');
+    await checkDrain({ command, origin, pods, save, rollout });
+    await checkReadiness({ patch, command, run, snapshot, readyNames, pods, rollout });
   }
+  if (workerPower) await checkWorker({ run, pods, readyNames, workerPower });
   console.log(`Replica experiment evidence: ${output}`);
 }

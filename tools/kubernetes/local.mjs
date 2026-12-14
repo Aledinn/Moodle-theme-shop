@@ -12,7 +12,8 @@ import { verifyReplicas } from './replicas.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const replicaMode = process.argv[2];
-const replicaOnly = ['replica-smoke', 'replica-full'].includes(replicaMode);
+const replicaOnly = ['replica-smoke', 'replica-full', 'replica-multi-worker'].includes(replicaMode);
+const multiWorker = replicaMode === 'replica-multi-worker';
 const action = replicaOnly ? 'smoke' : replicaMode;
 assert.match(action || '', /^(tls-|monitor-|tls-monitor-)?(render|up|smoke|down)$/, 'Usage: node tools/kubernetes/local.mjs [tls-|monitor-|tls-monitor-]render|up|smoke|down');
 const tls = action.startsWith('tls-');
@@ -48,6 +49,19 @@ function run(bin, args, { input, timeout = 60_000, capture = false, env = proces
   return result.stdout || '';
 }
 const k = (args, options) => run(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '--request-timeout=15s', '-n', namespace, ...args], options);
+const command = args => new Promise((done, reject) => {
+  execFile(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`,
+    '--request-timeout=15s', '-n', namespace, ...args], { cwd: root, timeout: 20_000 },
+  (error, stdout) => error ? reject(error) : done(stdout));
+});
+async function patch(resource, name, body, status = false) {
+  const file = resolve(state, `patch-${randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  try {
+    return await command(['patch', resource, name, '--type=strategic', '--patch-file', file,
+      ...(status ? ['--subresource=status'] : [])]);
+  } finally { rmSync(file, { force: true }); }
+}
 const json = args => JSON.parse(k([...args, '-o', 'json'], { capture: true }));
 const rollout = resource => k(['rollout', 'status', resource, '--timeout=240s'], { timeout: 250_000 });
 const sql = input => k(['exec', '-i', 'db-0', '--', '/cockroach/cockroach', 'sql', '--insecure', '--database=mydb'], { input, timeout: 30_000 });
@@ -244,6 +258,7 @@ try {
         // Record ownership after confirming absence, before interruptible creation.
         writeFileSync(marker, `${cluster}\n`);
         let config = 'deploy/kubernetes/kind.yaml';
+        if (multiWorker) config = 'deploy/kubernetes/kind-multi-worker.yaml';
         if (tls) {
           if (smoke) {
             ports.http = await freeLoopbackPort();
@@ -258,10 +273,10 @@ try {
       // Unique version per build, including dirty working trees; never :latest.
       const revision = run('git', ['rev-parse', '--short=12', 'HEAD'], { capture: true }).trim();
       const tag = `${revision}-${randomUUID().slice(0, 8)}`;
-      for (const [image, dockerfile, context] of [
-        ['moodle-shop-api', 'apps/backend/dockerfile', '.'],
+      for (const [image, dockerfile, context, buildArgs = []] of [
+        ['moodle-shop-api', 'apps/backend/dockerfile', '.', replicaMode === 'replica-full' ? ['--target', 'replica-experiment'] : []],
         ['moodle-shop-web', 'apps/web/Dockerfile', 'apps/web'],
-      ]) run('docker', ['build', '-t', `${image}:${tag}`, '-f', dockerfile, context], { timeout: 600_000 });
+      ]) run('docker', ['build', '-t', `${image}:${tag}`, '-f', dockerfile, ...buildArgs, context], { timeout: 600_000 });
       run(kind, ['load', 'docker-image', '--name', cluster, `moodle-shop-api:${tag}`, `moodle-shop-web:${tag}`], { timeout: 180_000 });
       const manifests = render(tag);
       if (monitoring) {
@@ -284,6 +299,16 @@ try {
       k(['delete', 'job', 'bootstrap', '--ignore-not-found', '--wait=true', '--timeout=30s']);
       // Create the namespace before server-side schema/admission validation.
       k(['apply', '-f', 'deploy/kubernetes/overlays/local/namespace.yaml']);
+      if (multiWorker) {
+        const control = json(['get', 'node', `${cluster}-control-plane`]);
+        if (control.spec.taints?.some(taint => taint.key === 'node-role.kubernetes.io/control-plane')) {
+          k(['taint', 'node', control.metadata.name, 'node-role.kubernetes.io/control-plane-']);
+        }
+        for (const node of [`${cluster}-worker`, `${cluster}-worker2`]) {
+          k(['label', 'node', node, 'shop-replica-worker=true']);
+          k(['taint', 'node', node, 'shop-replica-worker=true:NoSchedule']);
+        }
+      }
       if (tls) prepareTLS({ run, k, state });
       k(['apply', '--dry-run=server', '-f', '-'], { input: manifests });
       k(['apply', '-f', '-'], { input: manifests });
@@ -305,14 +330,14 @@ try {
         if (replicaExperiment) {
           const gateway = configureReplicaGateway();
           const fixture = JSON.parse(readFileSync(resolve(root, 'contracts/theme/fixtures/valid/editor-export.json'), 'utf8'));
-          const command = args => new Promise((done, reject) => {
-            execFile(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`,
-              '--request-timeout=15s', '-n', namespace, ...args], { cwd: root, timeout: 20_000 },
-            (error, stdout) => error ? reject(error) : done(stdout));
+          const workerPower = (action, node) => new Promise((done, reject) => {
+            assert.ok(multiWorker && owned && [`${cluster}-worker`, `${cluster}-worker2`].includes(node));
+            execFile('docker', [action, ...(action === 'stop' ? ['--time', '0'] : []), node],
+              { cwd: root, timeout: 30_000 }, (error, stdout) => error ? reject(error) : done(stdout));
           });
-          await verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, fixture,
+          await verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, patch, fixture,
             output: resolve(root, '.cache/kubernetes-replica-evidence', cluster),
-            full: replicaMode === 'replica-full' });
+            full: replicaMode === 'replica-full', workerPower: multiWorker ? workerPower : null });
         }
       } else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);
     }

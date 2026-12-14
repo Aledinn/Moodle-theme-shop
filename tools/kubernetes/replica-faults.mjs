@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+
+export async function waitFor(description, check, timeoutMs = 45_000) {
+  const end = performance.now() + timeoutMs;
+  do {
+    const value = await check();
+    if (value) return value;
+    await delay(500);
+  } while (performance.now() < end);
+  throw new Error(description);
+}
+
+export async function checkReadiness({ patch, command, run, snapshot, readyNames, pods, rollout }) {
+  const gate = 'experiment.moodle-shop.test/ready';
+  const setGate = (name, status) => patch('pod', name, { status: { conditions: [{ type: gate, status }] } }, true);
+  await patch('deployment', 'backend', { spec: { template: { spec: { readinessGates: [{ conditionType: gate }] } } } });
+  await waitFor('gated deployment did not get two ready replicas', async () => {
+    const { items } = JSON.parse(await command(['get', 'pods', '-l', 'app=backend', '-o', 'json']));
+    const gated = items.filter(pod => !pod.metadata.deletionTimestamp && pod.spec.readinessGates?.some(value => value.conditionType === gate));
+    for (const pod of gated) {
+      if (!pod.status.conditions?.some(condition => condition.type === gate && condition.status === 'True')) {
+        await setGate(pod.metadata.name, 'True');
+      }
+    }
+    return gated.length === 2 && gated.every(pod =>
+      pod.status.conditions?.some(condition => condition.type === 'Ready' && condition.status === 'True'));
+  });
+  rollout('deployment/backend');
+  const [victim, peer] = pods();
+  const target = victim.metadata.name;
+  const survivor = peer.metadata.name;
+  await waitFor('both gated replicas did not enter the Service', async () => (await readyNames('backend')).length === 2);
+  const [targetMetrics, peerMetrics] = await Promise.all([snapshot(victim), snapshot(peer)]);
+  await run('readiness-loss', async elapsedMs => {
+    await setGate(target, 'False');
+    try {
+      await waitFor('readiness loss did not remove the target endpoint', async () => {
+        const names = await readyNames('backend');
+        return names.length === 1 && names[0] === survivor;
+      });
+      // Allow kube-proxy to apply the EndpointSlice update before measuring.
+      await delay(2000);
+      const convergedMs = elapsedMs();
+      const [targetBefore, peerBefore] = await Promise.all([targetMetrics(), peerMetrics()]);
+      await delay(4000);
+      const [targetAfter, peerAfter] = await Promise.all([targetMetrics(), peerMetrics()]);
+      return { target, survivor, convergedMs, observedUntilMs: elapsedMs(),
+        targetRequests: targetAfter.requests - targetBefore.requests,
+        survivorRequests: peerAfter.requests - peerBefore.requests };
+    } finally {
+      await setGate(target, 'True');
+    }
+  }, undefined, ({ samples, actionResult }) => {
+    const { convergedMs, observedUntilMs, targetRequests, survivorRequests } = actionResult;
+    const window = samples.filter(sample => sample.launchedMs >= convergedMs && sample.launchedMs < observedUntilMs);
+    assert.ok(window.length > 0 && window.every(sample => sample.status === 200 && !sample.error),
+      'expected successful traffic after readiness convergence');
+    assert.equal(targetRequests, 0, 'unready target received successful Service-routed traffic after convergence');
+    assert.ok(survivorRequests > 0, 'expected Service traffic at the peer after convergence');
+  });
+  await waitFor('both endpoints did not recover after readiness loss', async () => (await readyNames('backend')).length === 2);
+  await run('readiness-restored');
+}
+
+export async function checkDrain({ command, origin, pods, save, rollout }) {
+  const start = performance.now();
+  let completedMs;
+  const pending = fetch(origin + '/api/replica-experiment/drain', { signal: AbortSignal.timeout(12_000) })
+    .then(async response => ({ status: response.status, pod: (await response.text()).trim() }))
+    .then(result => ({ ...result, completedMs: completedMs = performance.now() - start }),
+      error => ({ error: error.message, completedMs: completedMs = performance.now() - start }));
+  let target;
+  let deletionRequestedMs;
+  let terminatingMs;
+  try {
+    const candidates = pods();
+    target = await waitFor('no pod accepted the in-flight drain request', async () => {
+      const logs = await Promise.all(candidates.map(pod => command(['logs', pod.metadata.name, '--tail=100'])));
+      return candidates[logs.findIndex(log => log.includes('replica experiment drain started'))]?.metadata.name;
+    }, 5000);
+    deletionRequestedMs = performance.now() - start;
+    await command(['delete', 'pod', target, '--wait=false']);
+    terminatingMs = await waitFor('the pod did not enter termination before the request finished', async () => {
+      const pod = JSON.parse(await command(['get', 'pod', target, '--ignore-not-found', '-o', 'json']) || 'null');
+      return pod?.metadata.deletionTimestamp && performance.now() - start;
+    }, 4000);
+    assert.equal(completedMs, undefined, 'drain request completed before observing termination');
+  } finally {
+    const result = await pending;
+    save('drain.json', { target, deletionRequestedMs, terminatingMs, ...result });
+  }
+  const result = await pending;
+  assert.equal(result.status, 200, 'the request accepted before deletion did not drain successfully');
+  assert.equal(result.pod, target);
+  rollout('deployment/backend');
+}
+
+export async function placeWorkers(patch, rollout) {
+  await patch('deployment', 'backend', { spec: { template: { spec: {
+    nodeSelector: { 'shop-replica-worker': 'true' },
+    tolerations: [{ key: 'shop-replica-worker', operator: 'Equal', value: 'true', effect: 'NoSchedule' }],
+    affinity: { podAntiAffinity: { requiredDuringSchedulingIgnoredDuringExecution: [{
+      labelSelector: { matchLabels: { app: 'backend' } }, topologyKey: 'kubernetes.io/hostname',
+    }] } },
+  } } } });
+  rollout('deployment/backend');
+}
+
+export async function checkWorker({ run, pods, readyNames, workerPower }) {
+  const [victim, survivor] = pods();
+  const node = victim.spec.nodeName;
+  assert.notEqual(node, survivor.spec.nodeName, 'worker loss requires replicas on different workers');
+  await run('worker-loss', async elapsedMs => {
+    let unavailableMs;
+    let restartRequestedMs;
+    await workerPower('stop', node);
+    try {
+      await waitFor('worker loss did not remove the affected endpoint', async () => {
+        const names = await readyNames('backend');
+        return names.length === 1 && names[0] === survivor.metadata.name;
+      }, 100_000);
+      await delay(2000);
+      unavailableMs = elapsedMs();
+      await delay(4000);
+    } finally {
+      restartRequestedMs = elapsedMs();
+      await workerPower('start', node);
+    }
+    await waitFor('restarted worker did not rejoin the Service', async () => (await readyNames('backend')).length === 2, 60_000);
+    return { node, survivor: survivor.spec.nodeName, unavailableMs, restartRequestedMs, recoveredMs: elapsedMs() };
+  }, { rate: 10, seconds: 175, actionAtSeconds: 5, maxInFlight: 64, timeoutMs: 2000 }, ({ samples, actionResult }) => {
+    const { unavailableMs, restartRequestedMs, recoveredMs } = actionResult;
+    const survived = samples.filter(sample => sample.launchedMs >= unavailableMs && sample.launchedMs < restartRequestedMs);
+    assert.ok(survived.length > 0 && survived.every(sample => sample.status === 200 && !sample.error),
+      'surviving worker did not serve traffic after endpoint convergence');
+    assert.ok(samples.some(sample => sample.launchedMs >= recoveredMs && sample.status === 200 && !sample.error),
+      'the load window did not see successful traffic after worker recovery');
+  });
+  await run('worker-recovered');
+}

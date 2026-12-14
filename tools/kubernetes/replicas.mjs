@@ -37,13 +37,13 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
     };
   }
 
-  async function run(name, action) {
+  async function run(name, action, settings = options) {
     const warmup = await generateLoad(origin, { ...options, seconds: warmupSeconds });
     save(`${name}-warmup.json`, warmup);
     const ready = pods();
     const probes = action ? [] : await Promise.all(ready.map(snapshot));
     const before = await Promise.all(probes.map(read => read()));
-    const measured = await generateLoad(origin, options, action);
+    const measured = await generateLoad(origin, settings, action);
     save(`${name}.json`, measured.samples);
     const after = await Promise.all(probes.map(read => read()));
     const replicas = ready.map((pod, index) => {
@@ -59,10 +59,11 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
     const firstError = measured.samples.find(sample => sample.error || sample.status !== 200);
     const lastError = measured.samples.findLast(sample => sample.error || sample.status !== 200);
     const sustainedRecovery = lastError && measured.samples.find(sample => sample.dueMs > lastError.dueMs && !sample.error && sample.status === 200);
-    evidence.runs[name] = { ...measured.summary, replicas, firstErrorMs: firstError?.launchedMs ?? null,
+    const result = { ...measured.summary, settings, replicas, firstErrorMs: firstError?.launchedMs ?? null,
       lastErrorMs: lastError?.launchedMs ?? null, sustainedRecoveryMs: sustainedRecovery?.launchedMs ?? null,
       actionStartedMs: measured.actionStartedMs, actionFinishedMs: measured.actionFinishedMs,
       actionError: measured.actionError?.message ?? null };
+    evidence.runs[name] = result;
     save('summary.json', evidence);
     if (measured.actionError) throw measured.actionError;
     assert.equal(measured.summary.generator.missedSlots, 0, `${name}: load generator missed slots`);
@@ -72,6 +73,18 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
       assert.ok(replicas.every(pod => Number.isFinite(pod.cpuSecondsDelta) && Number.isFinite(pod.rssBytesAfter)),
         `${name}: missing process resource metrics`);
     }
+    return result;
+  }
+
+  async function waitForEndpoints(service, count) {
+    const until = performance.now() + 45_000;
+    do {
+      const { items } = JSON.parse(await command(['get', 'endpointslices', '-l',
+        `kubernetes.io/service-name=${service}`, '-o', 'json']));
+      if (items.flatMap(slice => slice.endpoints).filter(endpoint => endpoint.conditions.ready).length === count) return;
+      await delay(500);
+    } while (performance.now() < until);
+    throw new Error(`${service} did not converge to ${count} ready endpoints`);
   }
 
   // Fixed per-pod budgets isolate the effect of adding capacity. Total budgets double.
@@ -88,11 +101,19 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
     rollout('deployment/backend');
     await run('rollback', () => command(['rollout', 'undo', 'deployment/backend']));
     rollout('deployment/backend');
-    await run('database-unavailable', async () => {
+    const database = await run('database-unavailable', async () => {
       await command(['scale', 'statefulset/db', '--replicas=0']);
-      await delay(8000);
-      await command(['scale', 'statefulset/db', '--replicas=1']);
-    });
+      try {
+        await waitForEndpoints('db', 0);
+        await waitForEndpoints('backend', 0);
+        await delay(3000);
+      } finally {
+        await command(['scale', 'statefulset/db', '--replicas=1']);
+      }
+      await waitForEndpoints('backend', 2);
+    }, { ...options, seconds: 100, actionAtSeconds: 5 });
+    assert.ok(Object.keys(database.errors).some(error => /^http-5/.test(error)), 'expected gateway or API errors during database outage');
+    assert.ok(database.sustainedRecoveryMs > database.actionStartedMs, 'expected sustained recovery inside the load window');
     rollout('statefulset/db');
     k(['wait', '--for=condition=ready', 'pod', '-l', 'app=backend', '--timeout=120s'], { timeout: 130_000 });
     await run('recovered');

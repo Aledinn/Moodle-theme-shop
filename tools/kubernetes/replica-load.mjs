@@ -16,7 +16,7 @@ export function seedSQL(fixture) {
     VALUES ${rows.join(',\n')} ON CONFLICT (id) DO NOTHING;`;
 }
 
-export async function generateLoad(origin, { rate, seconds, timeoutMs, maxInFlight }, onStart) {
+export async function generateLoad(origin, { rate, seconds, timeoutMs, maxInFlight, actionAtSeconds = Math.floor(seconds / 3) }, onStart) {
   assert.ok(Number.isInteger(rate) && rate > 0 && rate <= 500);
   assert.ok(Number.isInteger(seconds) && seconds > 0 && seconds <= 120);
   const target = new URL(origin);
@@ -38,7 +38,7 @@ export async function generateLoad(origin, { rate, seconds, timeoutMs, maxInFlig
       const dueMs = index * 1000 / rate;
       const waitMs = dueMs - (performance.now() - start);
       if (waitMs > 0) await delay(waitMs);
-      if (index === rate * Math.floor(seconds / 3) && onStart) {
+      if (index === rate * actionAtSeconds && onStart) {
         actionStartedMs = performance.now() - start;
         action = Promise.resolve().then(onStart).then(() => null, error => error)
           .finally(() => { actionFinishedMs = performance.now() - start; });

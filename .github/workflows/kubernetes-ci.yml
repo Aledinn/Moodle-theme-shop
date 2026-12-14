@@ -94,7 +94,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: replica-load-evidence
-          path: .cache/kubernetes-replica-evidence/
+          path: .cache/kubernetes-replica-evidence/*/*.json
           if-no-files-found: ignore
           retention-days: 7
       - name: Remove only this run's test cluster if interrupted

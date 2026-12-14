@@ -67,7 +67,7 @@ export async function checkDrain({ command, origin, pods, save, rollout }) {
   const start = performance.now();
   let completedMs;
   const pending = fetch(origin + '/api/replica-experiment/drain', { signal: AbortSignal.timeout(12_000) })
-    .then(async response => ({ status: response.status, pod: (await response.text()).trim() }))
+    .then(async response => ({ status: response.status, ...(response.ok ? await response.json() : {}) }))
     .then(result => ({ ...result, completedMs: completedMs = performance.now() - start }),
       error => ({ error: error.message, completedMs: completedMs = performance.now() - start }));
   let target;
@@ -93,6 +93,7 @@ export async function checkDrain({ command, origin, pods, save, rollout }) {
   const result = await pending;
   assert.equal(result.status, 200, 'the request accepted before deletion did not drain successfully');
   assert.equal(result.pod, target);
+  assert.equal(result.terminationObserved, true, 'the API did not observe SIGTERM before completing the request');
   rollout('deployment/backend');
 }
 

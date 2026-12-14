@@ -38,9 +38,9 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
 
   async function snapshot(pod) {
     const { uid, name } = pod.metadata;
-    if (!metricOrigins.has(uid)) metricOrigins.set(uid, portForward(`pod/${name}`, 9090));
-    const metrics = await metricOrigins.get(uid);
-    return async () => {
+    async function scrape() {
+      if (!metricOrigins.has(uid)) metricOrigins.set(uid, portForward(`pod/${name}`, 9090));
+      const metrics = await metricOrigins.get(uid);
       const response = await fetch(`${metrics}/metrics`, { signal: AbortSignal.timeout(3000) });
       assert.equal(response.status, 200);
       const body = await response.text();
@@ -51,6 +51,15 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, gatew
         successful: requestCounters.filter(match => match[1] === '200').reduce((sum, match) => sum + Number(match[2]), 0),
         cpuSeconds: scalar('process_cpu_seconds_total'), rssBytes: scalar('process_resident_memory_bytes'),
       };
+    }
+    return async () => {
+      try {
+        return await scrape();
+      } catch {
+        // A restarted worker can retain the Pod UID while losing its stream.
+        metricOrigins.delete(uid);
+        return scrape();
+      }
     };
   }
 

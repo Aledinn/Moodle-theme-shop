@@ -18,14 +18,17 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /moodle-shop-image ./cmd/server
 FROM  build-stage AS run-test-stage
 RUN go test -count=1 -v ./...
 
-FROM gcr.io/distroless/base-debian11 AS build-release-stage
+FROM run-test-stage AS build-replica-experiment
+RUN CGO_ENABLED=0 GOOS=linux go build -tags=replica_experiment -o /moodle-shop-image ./cmd/server
 
+FROM gcr.io/distroless/base-debian11 AS runtime
 WORKDIR /
-
-COPY --from=run-test-stage /moodle-shop-image /moodle-shop-image
-
 EXPOSE 8080
-
 USER nonroot:nonroot
-
 ENTRYPOINT ["/moodle-shop-image"]
+
+FROM runtime AS replica-experiment
+COPY --from=build-replica-experiment /moodle-shop-image /moodle-shop-image
+
+FROM runtime AS build-release-stage
+COPY --from=run-test-stage /moodle-shop-image /moodle-shop-image

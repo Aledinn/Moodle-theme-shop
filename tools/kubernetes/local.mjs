@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -8,14 +8,19 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { prepareTLS, verifyTLS, freeLoopbackPort } from './tls.mjs';
 import { verifyMonitoring, testAlertRules } from './monitoring.mjs';
+import { verifyReplicas } from './replicas.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const action = process.argv[2];
+const replicaMode = process.argv[2];
+const replicaOnly = ['replica-smoke', 'replica-full', 'replica-multi-worker'].includes(replicaMode);
+const multiWorker = replicaMode === 'replica-multi-worker';
+const action = replicaOnly ? 'smoke' : replicaMode;
 assert.match(action || '', /^(tls-|monitor-|tls-monitor-)?(render|up|smoke|down)$/, 'Usage: node tools/kubernetes/local.mjs [tls-|monitor-|tls-monitor-]render|up|smoke|down');
 const tls = action.startsWith('tls-');
 const monitoring = action.includes('monitor-');
 const operation = action.replace(/^(tls-monitor-|tls-|monitor-)/, '');
 const smoke = operation === 'smoke';
+const replicaExperiment = smoke && !tls && !monitoring && (replicaOnly || process.env.KUBE_REPLICA_SMOKE === '1');
 const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : tls && monitoring ? 'moodle-shop-tls-monitor' : tls ? 'moodle-shop-tls' : monitoring ? 'moodle-shop-monitor' : 'moodle-shop-local';
 assert.ok(!smoke || /^moodle-shop-test-[a-z0-9-]{1,35}$/.test(cluster), 'Test cluster must have a scoped moodle-shop-test-* name');
 const namespace = 'moodle-shop-local';
@@ -44,6 +49,19 @@ function run(bin, args, { input, timeout = 60_000, capture = false, env = proces
   return result.stdout || '';
 }
 const k = (args, options) => run(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '--request-timeout=15s', '-n', namespace, ...args], options);
+const command = args => new Promise((done, reject) => {
+  execFile(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`,
+    '--request-timeout=15s', '-n', namespace, ...args], { cwd: root, timeout: 20_000 },
+  (error, stdout) => error ? reject(error) : done(stdout));
+});
+async function patch(resource, name, body, status = false) {
+  const file = resolve(state, `patch-${randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(body));
+  try {
+    return await command(['patch', resource, name, '--type=strategic', '--patch-file', file,
+      ...(status ? ['--subresource=status'] : [])]);
+  } finally { rmSync(file, { force: true }); }
+}
 const json = args => JSON.parse(k([...args, '-o', 'json'], { capture: true }));
 const rollout = resource => k(['rollout', 'status', resource, '--timeout=240s'], { timeout: 250_000 });
 const sql = input => k(['exec', '-i', 'db-0', '--', '/cockroach/cockroach', 'sql', '--insecure', '--database=mydb'], { input, timeout: 30_000 });
@@ -68,6 +86,28 @@ function render(tag = '0.1.0-local') {
   return manifests;
 }
 
+function configureReplicaGateway() {
+  const web = json(['get', 'deployment', 'web']);
+  const configName = web.spec.template.spec.volumes.find(volume => volume.name === 'nginx').configMap.name;
+  const config = json(['get', 'configmap', configName]);
+  // Kubernetes selects an endpoint per upstream TCP connection. Open a new
+  // connection per request so a serial workload can sample the Service.
+  const upstream = 'server backend:8080;';
+  const original = config.data['default.conf'];
+  assert.ok(original.includes(upstream), 'Expected Nginx backend upstream in the replica experiment');
+  const patch = { data: { 'default.conf': original.replace(upstream, `keepalive 0; ${upstream}`) } };
+  const patchFile = resolve(state, 'replica-gateway-patch.json');
+  writeFileSync(patchFile, JSON.stringify(patch));
+  k(['patch', 'configmap', configName, '--type=merge', '--patch-file', patchFile]);
+  k(['rollout', 'restart', 'deployment/web']);
+  rollout('deployment/web');
+  const active = json(['get', 'pods', '-l', 'app=web']).items.filter(pod =>
+    !pod.metadata.deletionTimestamp && pod.status.conditions?.some(condition =>
+      condition.type === 'Ready' && condition.status === 'True'));
+  assert.equal(active.length, 1, 'Expected one ready gateway pod for the replica experiment');
+  return active[0].metadata.name;
+}
+
 function removeCluster() {
   // Never use the current kubectl context or delete arbitrary clusters/namespaces.
   if (!owned) return;
@@ -80,10 +120,10 @@ function removeCluster() {
 async function portForward(service = 'web', port = 8080) {
   // Write directly to disk: synchronous kubectl waits must never fill a pipe
   // and block forwarding while browsers are making requests.
-  const log = resolve(state, `port-forward-${service}.log`);
+  const log = resolve(state, `port-forward-${forwards.length}-${service.replace('/', '-')}.log`);
   const fd = openSync(log, 'w');
   const forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
-    'port-forward', '--address=127.0.0.1', `service/${service}`, `:${port}`], { cwd: root, stdio: ['ignore', fd, fd] });
+    'port-forward', '--address=127.0.0.1', service.includes('/') ? service : `service/${service}`, `:${port}`], { cwd: root, stdio: ['ignore', fd, fd] });
   forwards.push(forward);
   closeSync(fd);
   let error;
@@ -218,6 +258,7 @@ try {
         // Record ownership after confirming absence, before interruptible creation.
         writeFileSync(marker, `${cluster}\n`);
         let config = 'deploy/kubernetes/kind.yaml';
+        if (multiWorker) config = 'deploy/kubernetes/kind-multi-worker.yaml';
         if (tls) {
           if (smoke) {
             ports.http = await freeLoopbackPort();
@@ -232,10 +273,10 @@ try {
       // Unique version per build, including dirty working trees; never :latest.
       const revision = run('git', ['rev-parse', '--short=12', 'HEAD'], { capture: true }).trim();
       const tag = `${revision}-${randomUUID().slice(0, 8)}`;
-      for (const [image, dockerfile, context] of [
-        ['moodle-shop-api', 'apps/backend/dockerfile', '.'],
+      for (const [image, dockerfile, context, buildArgs = []] of [
+        ['moodle-shop-api', 'apps/backend/dockerfile', '.', replicaMode === 'replica-full' ? ['--target', 'replica-experiment'] : []],
         ['moodle-shop-web', 'apps/web/Dockerfile', 'apps/web'],
-      ]) run('docker', ['build', '-t', `${image}:${tag}`, '-f', dockerfile, context], { timeout: 600_000 });
+      ]) run('docker', ['build', '-t', `${image}:${tag}`, '-f', dockerfile, ...buildArgs, context], { timeout: 600_000 });
       run(kind, ['load', 'docker-image', '--name', cluster, `moodle-shop-api:${tag}`, `moodle-shop-web:${tag}`], { timeout: 180_000 });
       const manifests = render(tag);
       if (monitoring) {
@@ -258,6 +299,16 @@ try {
       k(['delete', 'job', 'bootstrap', '--ignore-not-found', '--wait=true', '--timeout=30s']);
       // Create the namespace before server-side schema/admission validation.
       k(['apply', '-f', 'deploy/kubernetes/overlays/local/namespace.yaml']);
+      if (multiWorker) {
+        const control = json(['get', 'node', `${cluster}-control-plane`]);
+        if (control.spec.taints?.some(taint => taint.key === 'node-role.kubernetes.io/control-plane')) {
+          k(['taint', 'node', control.metadata.name, 'node-role.kubernetes.io/control-plane-']);
+        }
+        for (const node of [`${cluster}-worker`, `${cluster}-worker2`]) {
+          k(['label', 'node', node, 'shop-replica-worker=true']);
+          k(['taint', 'node', node, 'shop-replica-worker=true:NoSchedule']);
+        }
+      }
       if (tls) prepareTLS({ run, k, state });
       k(['apply', '--dry-run=server', '-f', '-'], { input: manifests });
       k(['apply', '-f', '-'], { input: manifests });
@@ -274,8 +325,21 @@ try {
         k(['wait', '--for=condition=Programmed', 'gateway/shop', '--timeout=240s'], { timeout: 250_000 });
         if (smoke) await verifyTLS({ k, json, sql, rollout, state, root, ports, directOrigin: await portForward('backend') });
         else console.log(`HTTPS ready: https://moodle-shop.test:8443 (HTTP redirect: port 8080).\nMap moodle-shop.test to 127.0.0.1 and trust ${resolve(state, 'ca.crt')} in your browser.\nSee docs/local-https.md. Images: ${tag}`);
-      } else if (smoke) await verify(manifests);
-      else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);
+      } else if (smoke) {
+        if (!replicaOnly) await verify(manifests);
+        if (replicaExperiment) {
+          const gateway = configureReplicaGateway();
+          const fixture = JSON.parse(readFileSync(resolve(root, 'contracts/theme/fixtures/valid/editor-export.json'), 'utf8'));
+          const workerPower = (action, node) => new Promise((done, reject) => {
+            assert.ok(multiWorker && owned && [`${cluster}-worker`, `${cluster}-worker2`].includes(node));
+            execFile('docker', [action, ...(action === 'stop' ? ['--time', '0'] : []), node],
+              { cwd: root, timeout: 30_000 }, (error, stdout) => error ? reject(error) : done(stdout));
+          });
+          await verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, patch, fixture,
+            output: resolve(root, '.cache/kubernetes-replica-evidence', cluster),
+            full: replicaMode === 'replica-full', workerPower: multiWorker ? workerPower : null });
+        }
+      } else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);
     }
   }
 } catch (error) {
@@ -291,6 +355,7 @@ try {
 } finally {
   try { await browser?.close(); } catch (error) { console.error('Browser cleanup failed:', error); process.exitCode = 1; }
   for (const forward of forwards) {
+    if (forward.exitCode !== null || forward.signalCode !== null) continue;
     forward.kill();
     await Promise.race([new Promise(done => forward.once('exit', done)), delay(5000)]);
   }

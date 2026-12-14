@@ -44,7 +44,7 @@ func run() error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 	t := telemetry.New(db, logger)
-	s := server.New(config, router, t.CheckReady(store.CheckReady))
+	s := server.New(config, wrapRouter(router), t.CheckReady(store.CheckReady))
 	s.HTTP.Handler = t.Wrap(s.HTTP.Handler)
 	metricsAddr := os.Getenv("METRICS_ADDR")
 	if metricsAddr == "" {

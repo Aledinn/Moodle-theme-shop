@@ -32,6 +32,7 @@ export async function generateLoad(origin, { rate, seconds, timeoutMs, maxInFlig
   let action;
   let actionStartedMs;
   let actionFinishedMs;
+  let actionResult;
   loop.enable();
   try {
     for (let index = 0; index < rate * seconds; index++) {
@@ -40,7 +41,9 @@ export async function generateLoad(origin, { rate, seconds, timeoutMs, maxInFlig
       if (waitMs > 0) await delay(waitMs);
       if (index === rate * actionAtSeconds && onStart) {
         actionStartedMs = performance.now() - start;
-        action = Promise.resolve().then(onStart).then(() => null, error => error)
+        const elapsedMs = () => performance.now() - start;
+        action = Promise.resolve().then(() => onStart(elapsedMs))
+          .then(result => { actionResult = result; return null; }, error => error)
           .finally(() => { actionFinishedMs = performance.now() - start; });
       }
       const launchedMs = performance.now() - start;
@@ -96,6 +99,7 @@ export async function generateLoad(origin, { rate, seconds, timeoutMs, maxInFlig
     actionError: await action,
     actionStartedMs,
     actionFinishedMs,
+    actionResult,
     summary: {
       offered: samples.length, sent: sent.length, successful: successful.length, elapsedSeconds,
       achievedRps: sent.length / elapsedSeconds, successfulRps: successful.length / elapsedSeconds,

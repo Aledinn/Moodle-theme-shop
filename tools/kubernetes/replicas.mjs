@@ -37,7 +37,7 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
     };
   }
 
-  async function run(name, action, settings = options) {
+  async function run(name, action, settings = options, verifyMeasurement) {
     const warmup = await generateLoad(origin, { ...options, seconds: warmupSeconds });
     save(`${name}-warmup.json`, warmup);
     const ready = pods();
@@ -62,11 +62,13 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
     const result = { ...measured.summary, settings, replicas, firstErrorMs: firstError?.launchedMs ?? null,
       lastErrorMs: lastError?.launchedMs ?? null, sustainedRecoveryMs: sustainedRecovery?.launchedMs ?? null,
       actionStartedMs: measured.actionStartedMs, actionFinishedMs: measured.actionFinishedMs,
+      actionResult: measured.actionResult,
       actionError: measured.actionError?.message ?? null };
     evidence.runs[name] = result;
     save('summary.json', evidence);
     if (measured.actionError) throw measured.actionError;
     assert.equal(measured.summary.generator.missedSlots, 0, `${name}: load generator missed slots`);
+    verifyMeasurement?.(measured);
     if (!action) {
       assert.equal(measured.summary.successful, measured.summary.offered, `${name}: steady-state requests failed`);
       assert.ok(replicas.length && replicas.every(pod => pod.successfulRequestDelta > 0), `${name}: expected traffic on each ready replica`);
@@ -101,19 +103,29 @@ export async function verifyReplicas({ k, json, sql, rollout, portForward, comma
     rollout('deployment/backend');
     await run('rollback', () => command(['rollout', 'undo', 'deployment/backend']));
     rollout('deployment/backend');
-    const database = await run('database-unavailable', async () => {
+    await run('database-unavailable', async elapsedMs => {
+      let unavailableMs;
+      let restoreRequestedMs;
       await command(['scale', 'statefulset/db', '--replicas=0']);
       try {
         await waitForEndpoints('db', 0);
         await waitForEndpoints('backend', 0);
+        unavailableMs = elapsedMs();
         await delay(3000);
       } finally {
+        restoreRequestedMs = elapsedMs();
         await command(['scale', 'statefulset/db', '--replicas=1']);
       }
       await waitForEndpoints('backend', 2);
-    }, { ...options, seconds: 100, actionAtSeconds: 5 });
-    assert.ok(Object.keys(database.errors).some(error => /^http-5/.test(error)), 'expected gateway or API errors during database outage');
-    assert.ok(database.sustainedRecoveryMs > database.actionStartedMs, 'expected sustained recovery inside the load window');
+      return { unavailableMs, restoreRequestedMs, endpointsRecoveredMs: elapsedMs() };
+    }, { ...options, seconds: 100, actionAtSeconds: 5 }, ({ samples, actionResult }) => {
+      const { unavailableMs, restoreRequestedMs, endpointsRecoveredMs } = actionResult;
+      assert.ok(samples.some(sample => sample.launchedMs >= unavailableMs && sample.launchedMs < restoreRequestedMs &&
+        sample.status >= 500 && sample.status < 600), 'expected HTTP 5xx while both Services had zero ready endpoints');
+      const afterRecovery = samples.filter(sample => sample.launchedMs >= endpointsRecoveredMs);
+      assert.ok(afterRecovery.length && afterRecovery.at(-1).status === 200 && !afterRecovery.at(-1).error,
+        'expected successful traffic after the API Service regained two ready endpoints');
+    });
     rollout('statefulset/db');
     k(['wait', '--for=condition=ready', 'pod', '-l', 'app=backend', '--timeout=120s'], { timeout: 130_000 });
     await run('recovered');

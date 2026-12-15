@@ -9,22 +9,27 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { prepareTLS, verifyTLS, freeLoopbackPort } from './tls.mjs';
 import { verifyMonitoring, testAlertRules } from './monitoring.mjs';
 import { verifyReplicas } from './replicas.mjs';
+import { verifyRecovery } from './recovery.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const replicaMode = process.argv[2];
 const replicaOnly = ['replica-smoke', 'replica-full', 'replica-multi-worker'].includes(replicaMode);
 const multiWorker = replicaMode === 'replica-multi-worker';
-const action = replicaOnly ? 'smoke' : replicaMode;
-assert.match(action || '', /^(tls-|monitor-|tls-monitor-)?(render|up|smoke|down)$/, 'Usage: node tools/kubernetes/local.mjs [tls-|monitor-|tls-monitor-]render|up|smoke|down');
+const recoveryOnly = replicaMode === 'recovery-smoke';
+const action = replicaOnly || recoveryOnly ? 'smoke' : replicaMode;
+assert.match(action || '', /^(tls-|monitor-|tls-monitor-)?(render|up|smoke|down)$/, 'Usage: node tools/kubernetes/local.mjs [tls-|monitor-|tls-monitor-]render|up|smoke|down or recovery-smoke');
 const tls = action.startsWith('tls-');
 const monitoring = action.includes('monitor-');
 const operation = action.replace(/^(tls-monitor-|tls-|monitor-)/, '');
 const smoke = operation === 'smoke';
-const replicaExperiment = smoke && !tls && !monitoring && (replicaOnly || process.env.KUBE_REPLICA_SMOKE === '1');
-const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : tls && monitoring ? 'moodle-shop-tls-monitor' : tls ? 'moodle-shop-tls' : monitoring ? 'moodle-shop-monitor' : 'moodle-shop-local';
+const replicaExperiment = smoke && !tls && !monitoring && !recoveryOnly && (replicaOnly || process.env.KUBE_REPLICA_SMOKE === '1');
+const cluster = recoveryOnly ? `moodle-shop-test-${randomUUID().replaceAll('-', '')}`
+  : smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`)
+    : tls && monitoring ? 'moodle-shop-tls-monitor' : tls ? 'moodle-shop-tls' : monitoring ? 'moodle-shop-monitor' : 'moodle-shop-local';
 assert.ok(!smoke || /^moodle-shop-test-[a-z0-9-]{1,35}$/.test(cluster), 'Test cluster must have a scoped moodle-shop-test-* name');
 const namespace = 'moodle-shop-local';
-const state = resolve(root, '.cache/kubernetes', cluster);
+const cache = resolve(root, process.env.KUBE_CACHE_DIR || '.cache');
+const state = resolve(cache, 'kubernetes', cluster);
 const kubeconfig = resolve(state, 'kubeconfig');
 const marker = resolve(state, 'owned');
 const kind = process.env.KIND_BIN || 'kind';
@@ -36,19 +41,20 @@ let browser;
 let cleaning = false;
 const ports = { http: 8080, https: 8443 };
 
-function run(bin, args, { input, timeout = 60_000, capture = false, env = process.env } = {}) {
+function run(bin, args, { input, timeout = 60_000, capture = false, captureErrors = false, env = process.env } = {}) {
   const remaining = cleaning ? timeout : Math.min(timeout, deadline - Date.now());
   assert.ok(remaining > 0, '30-minute execution deadline exceeded');
   const result = spawnSync(bin, args, {
     cwd: root, env, encoding: 'utf8', input, timeout: remaining,
     maxBuffer: 16 * 1024 * 1024,
-    stdio: ['pipe', capture ? 'pipe' : 'inherit', 'inherit'],
+    stdio: ['pipe', capture ? 'pipe' : 'inherit', captureErrors ? 'pipe' : 'inherit'],
   });
   if (result.error) throw result.error;
+  if (captureErrors && result.status !== 0) throw new Error(result.stderr.trim() || `Process failed (${result.signal || result.status})`);
   assert.equal(result.status, 0, `${bin} ${args.join(' ')} failed (${result.signal || result.status})`);
   return result.stdout || '';
 }
-const k = (args, options) => run(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '--request-timeout=15s', '-n', namespace, ...args], options);
+const k = (args, options, ns = namespace) => run(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '--request-timeout=15s', '-n', ns, ...args], options);
 const command = args => new Promise((done, reject) => {
   execFile(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`,
     '--request-timeout=15s', '-n', namespace, ...args], { cwd: root, timeout: 20_000 },
@@ -63,7 +69,7 @@ async function patch(resource, name, body, status = false) {
   } finally { rmSync(file, { force: true }); }
 }
 const json = args => JSON.parse(k([...args, '-o', 'json'], { capture: true }));
-const rollout = resource => k(['rollout', 'status', resource, '--timeout=240s'], { timeout: 250_000 });
+const rollout = (resource, ns) => k(['rollout', 'status', resource, '--timeout=240s'], { timeout: 250_000 }, ns);
 const sql = input => k(['exec', '-i', 'db-0', '--', '/cockroach/cockroach', 'sql', '--insecure', '--database=mydb'], { input, timeout: 30_000 });
 
 async function runBrowserScript(script, env, timeout) {
@@ -117,12 +123,12 @@ function removeCluster() {
   owned = false;
 }
 
-async function portForward(service = 'web', port = 8080) {
+async function portForward(service = 'web', port = 8080, ns = namespace) {
   // Write directly to disk: synchronous kubectl waits must never fill a pipe
   // and block forwarding while browsers are making requests.
   const log = resolve(state, `port-forward-${forwards.length}-${service.replace('/', '-')}.log`);
   const fd = openSync(log, 'w');
-  const forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', namespace,
+  const forward = spawn(kubectl, ['--kubeconfig', kubeconfig, '--context', `kind-${cluster}`, '-n', ns,
     'port-forward', '--address=127.0.0.1', service.includes('/') ? service : `service/${service}`, `:${port}`], { cwd: root, stdio: ['ignore', fd, fd] });
   forwards.push(forward);
   closeSync(fd);
@@ -274,7 +280,13 @@ try {
         assert.ok(!smoke && existsSync(marker) && existsSync(kubeconfig), 'Refusing to modify a cluster without this command\'s ownership record');
         owned = true;
       } else {
-        mkdirSync(state, { recursive: true });
+        if (recoveryOnly) {
+          // Each drill owns a new directory and ignores configured smoke names.
+          mkdirSync(resolve(cache, 'kubernetes'), { recursive: true });
+          mkdirSync(state);
+        } else {
+          mkdirSync(state, { recursive: true });
+        }
         owned = true;
         // Record ownership after confirming absence, before interruptible creation.
         writeFileSync(marker, `${cluster}\n`);
@@ -346,6 +358,8 @@ try {
         k(['wait', '--for=condition=Programmed', 'gateway/shop', '--timeout=240s'], { timeout: 250_000 });
         if (smoke) await verifyTLS({ k, json, sql, rollout, state, root, ports, directOrigin: await portForward('backend') });
         else console.log(`HTTPS ready: https://moodle-shop.test:8443 (HTTP redirect: port 8080).\nMap moodle-shop.test to 127.0.0.1 and trust ${resolve(state, 'ca.crt')} in your browser.\nSee docs/local-https.md. Images: ${tag}`);
+      } else if (recoveryOnly) {
+        await verifyRecovery({ root, state, run, k, sql, rollout, portForward, manifests, namespace });
       } else if (smoke) {
         if (!replicaOnly) await verify(manifests);
         if (replicaExperiment) {
@@ -357,7 +371,7 @@ try {
               { cwd: root, timeout: 30_000 }, (error, stdout) => error ? reject(error) : done(stdout));
           });
           await verifyReplicas({ k, json, sql, rollout, portForward, gateway, command, patch, fixture,
-            output: resolve(root, '.cache/kubernetes-replica-evidence', cluster),
+            output: resolve(cache, 'kubernetes-replica-evidence', cluster),
             full: replicaMode === 'replica-full', workerPower: multiWorker ? workerPower : null });
         }
       } else console.log(`Ready. Temporary local access:\nkubectl --kubeconfig "${kubeconfig}" --context kind-${cluster} -n ${namespace} port-forward --address=127.0.0.1 service/web 8090:8080\nOpen http://127.0.0.1:8090 (API: /api/themes). Stop port-forward with Ctrl+C.\nImages: ${tag}`);

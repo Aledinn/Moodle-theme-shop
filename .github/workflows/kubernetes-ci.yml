@@ -46,6 +46,15 @@ jobs:
             apps/web/package-lock.json
             apps/extension/package-lock.json
       - uses: ./.github/actions/setup-local-kubernetes
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/backend/go.mod
+          cache-dependency-path: apps/backend/go.sum
+      - name: Restore a synthetic catalog into fresh storage
+        timeout-minutes: 7
+        env:
+          KUBE_CACHE_DIR: ${{ runner.temp }}/shop-recovery
+        run: node tools/kubernetes/local.mjs recovery-smoke
       - run: npm ci
         working-directory: apps/web
       - run: npm ci
@@ -68,10 +77,17 @@ jobs:
           path: .cache/kubernetes-replica-evidence/*/*.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Remove only this run's test cluster if interrupted
+      - name: Remove only this run's test clusters if interrupted
         if: always()
         shell: bash
         run: |
           if [[ -f ".cache/kubernetes/$KUBE_TEST_CLUSTER/owned" ]]; then
             kind delete cluster --name "$KUBE_TEST_CLUSTER"
           fi
+          for marker in "$RUNNER_TEMP"/shop-recovery/kubernetes/*/owned; do
+            [[ -f "$marker" ]] || continue
+            cluster=$(<"$marker")
+            if [[ "$cluster" =~ ^moodle-shop-test-[a-f0-9]{32}$ && "$marker" == "$RUNNER_TEMP/shop-recovery/kubernetes/$cluster/owned" ]]; then
+              kind delete cluster --name "$cluster" --kubeconfig "${marker%/owned}/kubeconfig"
+            fi
+          done

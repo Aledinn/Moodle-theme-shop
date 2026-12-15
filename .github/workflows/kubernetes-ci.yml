@@ -11,7 +11,8 @@ on:
       - "apps/extension/**"
       - "contracts/theme/**"
       - ".dockerignore"
-      - ".github/workflows/**"
+      - ".github/workflows/kubernetes-ci.yml"
+      - ".github/actions/setup-local-kubernetes/**"
   pull_request:
     branches: [main]
     paths:
@@ -22,7 +23,8 @@ on:
       - "apps/extension/**"
       - "contracts/theme/**"
       - ".dockerignore"
-      - ".github/workflows/**"
+      - ".github/workflows/kubernetes-ci.yml"
+      - ".github/actions/setup-local-kubernetes/**"
 
 permissions:
   contents: read
@@ -31,7 +33,7 @@ jobs:
   kubernetes:
     name: Validate manifests and smoke local cluster
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 20
     env:
       KUBE_TEST_CLUSTER: moodle-shop-test-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -43,20 +45,7 @@ jobs:
           cache-dependency-path: |
             apps/web/package-lock.json
             apps/extension/package-lock.json
-      - name: Install pinned local cluster tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/shop-kube-bin"
-          cd "$RUNNER_TEMP/shop-kube-bin"
-          curl --fail --location --retry 3 -o kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64
-          curl --fail --location --retry 3 -o kind.sha256sum https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64.sha256sum
-          echo "$(cut -d ' ' -f 1 kind.sha256sum)  kind" | sha256sum --check
-          curl --fail --location --retry 3 -o kubectl https://dl.k8s.io/release/v1.34.11/bin/linux/amd64/kubectl
-          curl --fail --location --retry 3 -o kubectl.sha256 https://dl.k8s.io/release/v1.34.11/bin/linux/amd64/kubectl.sha256
-          echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
-          chmod +x kind kubectl
-          echo "$RUNNER_TEMP/shop-kube-bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-local-kubernetes
       - run: npm ci
         working-directory: apps/web
       - run: npm ci
@@ -71,24 +60,6 @@ jobs:
         env:
           KUBE_REPLICA_SMOKE: '1'
         run: node tools/kubernetes/local.mjs smoke
-      - name: Render HTTPS overlay
-        run: node tools/kubernetes/local.mjs tls-render > "$RUNNER_TEMP/shop-https.yaml"
-      - name: Verify trusted HTTPS gateway and API outage recovery
-        run: node tools/kubernetes/local.mjs tls-smoke
-      - name: Validate operational rules and their healthy/outage states
-        run: |
-          docker run --rm --entrypoint promtool --mount "type=bind,src=$PWD/deploy/kubernetes/overlays/monitoring,dst=/config,readonly" -w /config prom/prometheus:v3.10.0 check config --syntax-only prometheus.yml
-          docker run --rm --entrypoint promtool --mount "type=bind,src=$PWD/deploy/kubernetes/overlays/monitoring,dst=/config,readonly" -w /config prom/prometheus:v3.10.0 test rules alerts.test.yml
-      - name: Verify metrics, provisioned dashboard and isolated database outage alerts
-        run: node tools/kubernetes/local.mjs tls-monitor-smoke
-      - name: Retain only bounded normal/outage/recovery metric evidence
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: telemetry-evidence
-          path: .cache/kubernetes-evidence/*.json
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Retain replica load evidence
         if: always()
         uses: actions/upload-artifact@v6

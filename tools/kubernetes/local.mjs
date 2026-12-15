@@ -186,7 +186,27 @@ async function verify(manifests) {
   k(['apply', '-f', '-'], { input: manifests });
   k(['wait', '--for=condition=complete', 'job/bootstrap', '--timeout=240s'], { timeout: 250_000 });
 
-  async function retained() {
+  async function openCatalogAfterRecovery() {
+    // Node's successful probe can precede recovery on Chromium's connection.
+    // Retry an actual catalog navigation only when its API request failed in transit.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const [request] = await Promise.all([
+        page.waitForRequest(request => request.method() === 'GET' &&
+          new URL(request.url()).pathname === '/api/themes'),
+        page.goto(origin),
+      ]);
+      const response = await request.response();
+      const status = response?.status();
+      if (status === 200) return;
+      const failure = status ?? request.failure()?.errorText ?? 'no response';
+      assert.ok(attempt < 3 && (status === undefined || [502, 503, 504].includes(status)),
+        `Browser catalog request failed after rollout (attempt ${attempt}): ${failure}`);
+      console.warn(`Browser catalog request during recovery (attempt ${attempt}): ${failure}`);
+      await delay(500);
+    }
+  }
+
+  async function retained({ afterDisruption = false } = {}) {
     const catalog = await list();
     assert.equal(catalog.items.length, 1);
     assert.equal(catalog.items[0].id, id);
@@ -198,7 +218,8 @@ async function verify(manifests) {
     assert.match(download.headers.get('content-type'), /application\/json/);
     assert.match(download.headers.get('content-disposition'), /theme-9007199254740993\.json/);
     assert.deepEqual(await download.json(), fixture);
-    await page.goto(origin);
+    if (afterDisruption) await openCatalogAfterRecovery();
+    else await page.goto(origin);
     await page.getByRole('link', { name: fixture.name, exact: true }).waitFor();
     await page.goto(`${origin}/themes/${id}`);
     await page.reload();
@@ -218,13 +239,13 @@ async function verify(manifests) {
   assert.notEqual(json(['get', 'pods', '-l', 'app=backend']).items.find(p => !p.metadata.deletionTimestamp).metadata.uid, before);
   assert.equal(json(['get', 'pods', '-l', 'app=web']).items[0].metadata.uid, webBefore, 'Nginx stays running');
   await waitForRouting();
-  await retained();
+  await retained({ afterDisruption: true });
   // Also prove that the data is on the PVC, not only in a database process.
   k(['delete', 'pod', 'db-0', '--wait=true', '--timeout=90s'], { timeout: 100_000 });
   rollout('statefulset/db');
   k(['wait', '--for=condition=ready', 'pod', '-l', 'app=backend', '--timeout=120s'], { timeout: 130_000 });
   await waitForRouting();
-  await retained();
+  await retained({ afterDisruption: true });
   await runBrowserScript('apps/web/tests/browser-smoke.mjs', { ...process.env, WEB_URL: origin }, 120_000);
   // Existing complete download/import/apply check, now against the cluster API.
   await runBrowserScript('apps/web/tests/extension-shop.mjs', { ...process.env, FLOW_SHOP_URL: origin }, 180_000);

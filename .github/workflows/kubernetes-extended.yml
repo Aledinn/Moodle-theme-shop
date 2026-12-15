@@ -1,0 +1,78 @@
+name: Extended Kubernetes CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/kubernetes/**"
+      - "tools/kubernetes/local.mjs"
+      - "tools/kubernetes/tls.mjs"
+      - "tools/kubernetes/monitoring.mjs"
+      - "apps/backend/dockerfile"
+      - "apps/backend/cmd/server/**"
+      - "apps/backend/internal/server/**"
+      - "apps/backend/internal/telemetry/**"
+      - "apps/web/Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/kubernetes-extended.yml"
+      - ".github/actions/setup-local-kubernetes/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/kubernetes/**"
+      - "tools/kubernetes/local.mjs"
+      - "tools/kubernetes/tls.mjs"
+      - "tools/kubernetes/monitoring.mjs"
+      - "apps/backend/dockerfile"
+      - "apps/backend/cmd/server/**"
+      - "apps/backend/internal/server/**"
+      - "apps/backend/internal/telemetry/**"
+      - "apps/web/Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/kubernetes-extended.yml"
+      - ".github/actions/setup-local-kubernetes/**"
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kubernetes-extended:
+    name: Verify HTTPS and monitoring
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      KUBE_TEST_CLUSTER: moodle-shop-test-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: ./.github/actions/setup-local-kubernetes
+      - name: Render HTTPS overlay
+        run: node tools/kubernetes/local.mjs tls-render > "$RUNNER_TEMP/shop-https.yaml"
+      - name: Verify trusted HTTPS gateway and API outage recovery
+        run: node tools/kubernetes/local.mjs tls-smoke
+      - name: Validate operational rules and their healthy/outage states
+        run: |
+          docker run --rm --entrypoint promtool --mount "type=bind,src=$PWD/deploy/kubernetes/overlays/monitoring,dst=/config,readonly" -w /config prom/prometheus:v3.10.0 check config --syntax-only prometheus.yml
+          docker run --rm --entrypoint promtool --mount "type=bind,src=$PWD/deploy/kubernetes/overlays/monitoring,dst=/config,readonly" -w /config prom/prometheus:v3.10.0 test rules alerts.test.yml
+      - name: Verify metrics, provisioned dashboard and isolated database outage alerts
+        run: node tools/kubernetes/local.mjs tls-monitor-smoke
+      - name: Retain only bounded normal/outage/recovery metric evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: telemetry-evidence
+          path: .cache/kubernetes-evidence/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove only this run's test cluster if interrupted
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f ".cache/kubernetes/$KUBE_TEST_CLUSTER/owned" ]]; then
+            kind delete cluster --name "$KUBE_TEST_CLUSTER"
+          fi

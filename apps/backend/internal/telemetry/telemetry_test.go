@@ -20,7 +20,7 @@ import (
 func TestBoundedMetricsAndPrivateLogs(t *testing.T) {
 	var logs bytes.Buffer
 	m := New(nil, slog.New(slog.NewJSONHandler(&logs, nil)))
-	h := m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }))
+	h := m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }), true)
 	for i := 0; i < 100; i++ {
 		r := httptest.NewRequest(fmt.Sprintf("CUSTOM%d", i), fmt.Sprintf("/api/themes/secret-%d?credential=hidden", i), strings.NewReader("private-theme"))
 		r.Header.Set("Cookie", "session=hidden")
@@ -65,13 +65,21 @@ func TestBoundedMetricsAndPrivateLogs(t *testing.T) {
 	if !strings.Contains(logs.String(), "fixture-123") {
 		t.Fatal("ID missing from log")
 	}
+
+	private := m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), false)
+	r.Header.Set("X-Request-ID", "private-client-supplied-id")
+	out = httptest.NewRecorder()
+	private.ServeHTTP(out, r)
+	if len(out.Header().Get("X-Request-ID")) != 32 || strings.Contains(logs.String(), "private-client-supplied-id") {
+		t.Fatal("production telemetry accepted a client-supplied ID")
+	}
 }
 
 func TestInFlightAndTimeout(t *testing.T) {
 	m := New(nil, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	started, finish := make(chan struct{}), make(chan struct{})
 	done := make(chan struct{})
-	h := m.Wrap(http.TimeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(started); <-finish }), 20*time.Millisecond, "timeout"))
+	h := m.Wrap(http.TimeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(started); <-finish }), 20*time.Millisecond, "timeout"), true)
 	out := httptest.NewRecorder()
 	go func() { defer close(done); h.ServeHTTP(out, httptest.NewRequest("GET", "/api/themes", nil)) }()
 	<-started

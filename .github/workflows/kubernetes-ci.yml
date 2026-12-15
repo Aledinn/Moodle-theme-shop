@@ -63,6 +63,8 @@ jobs:
         working-directory: apps/web
       - name: Render Kustomize overlay
         run: node tools/kubernetes/local.mjs render > "$RUNNER_TEMP/shop-kubernetes.yaml"
+      - name: Render production overlay
+        run: kubectl kustomize deploy/kubernetes/overlays/production > "$RUNNER_TEMP/shop-production.yaml"
       - name: Test the replica load generator
         run: node --test tools/kubernetes/replica-load.test.mjs
       - name: Validate against API server and run bounded smoke

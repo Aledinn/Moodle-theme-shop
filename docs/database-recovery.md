@@ -126,7 +126,8 @@ node tools/kubernetes/local.mjs recovery-smoke
 ```
 
 Set `KUBE_CACHE_DIR` to keep cluster state, logs and synthetic backups on a
-specific drive. The drill owns a fresh kind cluster and two separate claims.
+specific drive. Each drill generates its own kind cluster name and uses two
+separate claims.
 It confirms the target is empty after missing/corrupt backup and wrong-target
 checks, then compares both restored API summaries and contract downloads. It
 also verifies the source rows still match the original dataset and a second

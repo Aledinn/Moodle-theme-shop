@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -86,14 +87,14 @@ func run(args []string) error {
 		if _, err := os.Lstat(*path); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("backup destination already exists or could not be checked")
 		}
-		db, err := connect("SHOP_BACKUP_SOURCE_DSN")
+		db, err := connect(ctx, "SHOP_BACKUP_SOURCE_DSN")
 		if err != nil {
 			return err
 		}
 		defer db.Close()
 		snapshot, err = backup(ctx, db)
 		if err != nil {
-			return err
+			return errors.Join(err, ctx.Err())
 		}
 		if err := publish(*path, snapshot); err != nil {
 			return err
@@ -110,13 +111,13 @@ func run(args []string) error {
 		if snapshot.ClusterID == *targetID {
 			return errors.New("restore target is the backup source cluster")
 		}
-		db, err := connect("SHOP_BACKUP_TARGET_DSN")
+		db, err := connect(ctx, "SHOP_BACKUP_TARGET_DSN")
 		if err != nil {
 			return err
 		}
 		defer db.Close()
 		if err := restore(ctx, db, snapshot, *targetID); err != nil {
-			return err
+			return errors.Join(err, ctx.Err())
 		}
 	default:
 		return errors.New("choose backup or restore")
@@ -126,7 +127,7 @@ func run(args []string) error {
 	return nil
 }
 
-func connect(variable string) (*sql.DB, error) {
+func connect(ctx context.Context, variable string) (*sql.DB, error) {
 	dsn := os.Getenv(variable)
 	if dsn == "" {
 		return nil, fmt.Errorf("set %s to the explicit CockroachDB connection for mydb", variable)
@@ -135,7 +136,35 @@ func connect(variable string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid %s connection settings", variable)
 	}
+	connector.Dialer(operationDialer{operation: ctx})
 	return sql.OpenDB(connector), nil
+}
+
+type operationDialer struct {
+	operation context.Context
+}
+
+func (d operationDialer) Dial(network, address string) (net.Conn, error) {
+	return d.DialContext(d.operation, network, address)
+}
+
+func (d operationDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(d.operation, timeout)
+	defer cancel()
+	return d.DialContext(ctx, network, address)
+}
+
+func (d operationDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	deadline, _ := d.operation.Deadline()
+	dialer := net.Dialer{Deadline: deadline}
+	conn, err := dialer.DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	// lib/pq uses a separate timeout for startup and a best-effort SQL cancel.
+	// Closing the socket bounds both startup and query I/O by the operation deadline.
+	context.AfterFunc(d.operation, func() { _ = conn.Close() })
+	return conn, nil
 }
 
 // Limit failure output to the operation and SQLSTATE. Driver messages can contain

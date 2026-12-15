@@ -23,7 +23,9 @@ const monitoring = action.includes('monitor-');
 const operation = action.replace(/^(tls-monitor-|tls-|monitor-)/, '');
 const smoke = operation === 'smoke';
 const replicaExperiment = smoke && !tls && !monitoring && !recoveryOnly && (replicaOnly || process.env.KUBE_REPLICA_SMOKE === '1');
-const cluster = smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`) : tls && monitoring ? 'moodle-shop-tls-monitor' : tls ? 'moodle-shop-tls' : monitoring ? 'moodle-shop-monitor' : 'moodle-shop-local';
+const cluster = recoveryOnly ? `moodle-shop-test-${randomUUID().replaceAll('-', '')}`
+  : smoke ? (process.env.KUBE_TEST_CLUSTER || `moodle-shop-test-${randomUUID().slice(0, 8)}`)
+    : tls && monitoring ? 'moodle-shop-tls-monitor' : tls ? 'moodle-shop-tls' : monitoring ? 'moodle-shop-monitor' : 'moodle-shop-local';
 assert.ok(!smoke || /^moodle-shop-test-[a-z0-9-]{1,35}$/.test(cluster), 'Test cluster must have a scoped moodle-shop-test-* name');
 const namespace = 'moodle-shop-local';
 const cache = resolve(root, process.env.KUBE_CACHE_DIR || '.cache');
@@ -278,7 +280,13 @@ try {
         assert.ok(!smoke && existsSync(marker) && existsSync(kubeconfig), 'Refusing to modify a cluster without this command\'s ownership record');
         owned = true;
       } else {
-        mkdirSync(state, { recursive: true });
+        if (recoveryOnly) {
+          // Each drill owns a new directory and ignores configured smoke names.
+          mkdirSync(resolve(cache, 'kubernetes'), { recursive: true });
+          mkdirSync(state);
+        } else {
+          mkdirSync(state, { recursive: true });
+        }
         owned = true;
         // Record ownership after confirming absence, before interruptible creation.
         writeFileSync(marker, `${cluster}\n`);

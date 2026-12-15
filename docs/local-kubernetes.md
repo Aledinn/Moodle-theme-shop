@@ -116,6 +116,11 @@ cluster by exact name; never delete unrelated clusters or Docker volumes.
 
 [Local Kubernetes CI](../.github/workflows/kubernetes-ci.yml) renders the overlay
 and executes server-side validation and this smoke with pinned kind/kubectl.
+[Extended Kubernetes CI](../.github/workflows/kubernetes-extended.yml) runs the
+trusted HTTPS, API outage, Prometheus rule, and live monitoring checks when
+relevant deployment files change. It also runs weekly and supports manual
+dispatch from GitHub Actions for pre-release verification. Both workflows use
+the [same pinned tool installer](../.github/actions/setup-local-kubernetes/action.yml).
 The existing [flow checks](complete-flow.md) and Compose smoke remain separate
 regression checks. Failed smoke output includes scoped Pod/PVC/Job status,
 events and bootstrap/API log tails; no kubeconfig or Secret dump is uploaded.

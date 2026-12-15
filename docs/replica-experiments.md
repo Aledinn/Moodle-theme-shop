@@ -1,6 +1,6 @@
 # Local Kubernetes replica experiments
 
-Use the pinned kind and kubectl versions in the [Kubernetes CI workflow](../.github/workflows/kubernetes-ci.yml). With Docker running, execute from the repository root.
+Use the kind and kubectl versions in the [pinned CI tool installer](../.github/actions/setup-local-kubernetes/action.yml). With Docker running, execute from the repository root.
 
 ```sh
 node --test tools/kubernetes/replica-load.test.mjs

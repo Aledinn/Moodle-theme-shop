@@ -46,6 +46,13 @@ jobs:
             apps/web/package-lock.json
             apps/extension/package-lock.json
       - uses: ./.github/actions/setup-local-kubernetes
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/backend/go.mod
+          cache-dependency-path: apps/backend/go.sum
+      - name: Restore a synthetic catalog into fresh storage
+        timeout-minutes: 7
+        run: node tools/kubernetes/local.mjs recovery-smoke
       - run: npm ci
         working-directory: apps/web
       - run: npm ci

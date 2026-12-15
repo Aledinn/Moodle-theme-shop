@@ -90,9 +90,9 @@ func method(value string) string {
 	return "OTHER"
 }
 
-func correlationID(r *http.Request) string {
+func correlationID(r *http.Request, acceptClientID bool) string {
 	values := r.Header.Values("X-Request-ID")
-	if len(values) == 1 && len(values[0]) >= 1 && len(values[0]) <= 64 {
+	if acceptClientID && len(values) == 1 && len(values[0]) >= 1 && len(values[0]) <= 64 {
 		valid := true
 		for _, c := range values[0] {
 			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
@@ -134,10 +134,10 @@ func (w *response) Write(data []byte) (int, error) {
 }
 
 // Wrap belongs outside TimeoutHandler to measure the response seen by clients.
-func (t *Telemetry) Wrap(next http.Handler) http.Handler {
+func (t *Telemetry) Wrap(next http.Handler, acceptClientID bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		route, verb, id := Route(r.URL.Path), method(r.Method), correlationID(r)
+		route, verb, id := Route(r.URL.Path), method(r.Method), correlationID(r, acceptClientID)
 		w.Header().Set("X-Request-ID", id)
 		out := &response{ResponseWriter: w}
 		t.inflight.WithLabelValues(route, verb).Inc()

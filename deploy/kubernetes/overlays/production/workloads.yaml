@@ -1,0 +1,106 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bootstrap
+$patch: delete
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-migrations
+$patch: delete
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  template:
+    spec:
+      containers:
+        - name: db
+          command: [/cockroach/cockroach]
+          args:
+            - start-single-node
+            - --certs-dir=/var/run/db-node-tls
+            - --http-addr=127.0.0.1:8080
+            - --cache=128MiB
+            - --max-sql-memory=128MiB
+            - "--log={file-defaults: {redact: true}, sinks: {stderr: {filter: INFO, redact: true}}}"
+          ports:
+            - $patch: replace
+            - {name: sql, containerPort: 26257}
+          startupProbe:
+            httpGet: null
+            tcpSocket: {port: sql}
+            periodSeconds: 2
+            failureThreshold: 90
+          readinessProbe:
+            httpGet: null
+            tcpSocket: {port: sql}
+          livenessProbe:
+            httpGet: null
+            tcpSocket: {port: sql}
+          volumeMounts:
+            - {name: node-tls, mountPath: /var/run/db-node-tls, readOnly: true}
+      volumes:
+        - name: node-tls
+          secret: {secretName: db-node-tls, defaultMode: 0400}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  template:
+    spec:
+      securityContext: {fsGroup: 65532}
+      containers:
+        - name: backend
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: api-config}
+          volumeMounts:
+            - {name: app-tls, mountPath: /var/run/shop-db, readOnly: true}
+      volumes:
+        - name: app-tls
+          secret: {secretName: db-app-tls, defaultMode: 0440}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  type: LoadBalancer
+  allocateLoadBalancerNodePorts: false
+  ports:
+    - $patch: replace
+    - {name: https, port: 443, targetPort: https}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          imagePullPolicy: IfNotPresent
+          ports:
+            - $patch: replace
+            - {name: https, containerPort: 8443}
+          startupProbe:
+            httpGet: null
+            tcpSocket: {port: https}
+          readinessProbe:
+            httpGet: null
+            tcpSocket: {port: https}
+          livenessProbe:
+            httpGet: null
+            tcpSocket: {port: https}
+          volumeMounts:
+            - {name: web-tls, mountPath: /var/run/shop-web, readOnly: true}
+      volumes:
+        - name: web-tls
+          secret: {secretName: shop-web-tls, defaultMode: 0400}

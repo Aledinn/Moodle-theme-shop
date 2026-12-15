@@ -1,0 +1,33 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: moodle-shop-production
+resources:
+  - ../../base
+  - namespace.yaml
+  - network.yaml
+patches:
+  - path: workloads.yaml
+configMapGenerator:
+  - name: api-config
+    behavior: replace
+    literals:
+      - SHOP_PROFILE=production
+      - PGHOST=db.moodle-shop-production.svc.cluster.local
+      - PGPORT=26257
+      - PGDATABASE=mydb
+      - PGUSER=shop_app
+      - PGSSLMODE=verify-full
+      - PGSSLROOTCERT=/var/run/shop-db/ca.crt
+      - PGSSLCERT=/var/run/shop-db/client.shop_app.crt
+      - PGSSLKEY=/var/run/shop-db/client.shop_app.key
+      - READINESS_TIMEOUT=2s
+      - SHUTDOWN_TIMEOUT=15s
+  - name: web-nginx
+    behavior: replace
+    files:
+      - default.conf=nginx.conf
+images:
+  - name: moodle-shop-api
+    newTag: production
+  - name: moodle-shop-web
+    newTag: production

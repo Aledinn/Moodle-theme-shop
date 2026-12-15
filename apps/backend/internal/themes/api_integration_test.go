@@ -61,12 +61,7 @@ func integrationDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Use the real table migration in the isolated database, without its dev DB setup.
-	_, table, ok := strings.Cut(string(migration), "CREATE TABLE")
-	if !ok {
-		t.Fatal("table migration missing")
-	}
-	if _, err = db.ExecContext(ctx, "CREATE TABLE"+table); err != nil {
+	if _, err = db.ExecContext(ctx, string(migration)); err != nil {
 		t.Fatal(err)
 	}
 	return db

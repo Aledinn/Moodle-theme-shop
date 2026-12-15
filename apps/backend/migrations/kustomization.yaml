@@ -3,4 +3,5 @@ kind: Kustomization
 configMapGenerator:
   - name: db-migrations
     files:
+      - 000-local.sql
       - 001.sql

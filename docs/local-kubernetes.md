@@ -42,7 +42,7 @@ Open `http://127.0.0.1:8090`; the API is on the same origin at `/api/themes`.
 Stop forwarding with Ctrl+C. A fresh database starts empty. Run `up` again to
 rebuild/reload/reapply and rerun the idempotent bootstrap without deleting data.
 The migration ConfigMap is generated directly from
-`apps/backend/migrations/001.sql`; no second SQL copy is maintained.
+`apps/backend/migrations/000-local.sql` and `001.sql`. Production reuses the table migration.
 
 The script uses a private kubeconfig under `.cache/kubernetes/`, explicitly
 specifies its context and namespace on every kubectl command, and does not change

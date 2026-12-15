@@ -45,9 +45,10 @@ func run() error {
 	slog.SetDefault(logger)
 	t := telemetry.New(db, logger)
 	s := server.New(config, wrapRouter(router), t.CheckReady(store.CheckReady))
-	s.HTTP.Handler = t.Wrap(s.HTTP.Handler)
+	production := os.Getenv("SHOP_PROFILE") == "production"
+	s.HTTP.Handler = t.Wrap(s.HTTP.Handler, !production)
 	metricsAddr := os.Getenv("METRICS_ADDR")
-	if metricsAddr == "" {
+	if metricsAddr == "" || production {
 		metricsAddr = "127.0.0.1:9090"
 	}
 	ml, err := net.Listen("tcp", metricsAddr)

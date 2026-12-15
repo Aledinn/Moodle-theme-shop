@@ -124,6 +124,8 @@ See the [web setup and checks](apps/web/README.md) and
 
 ## Local Kubernetes
 
+The [production Kubernetes profile](docs/production-kubernetes.md) covers secure database and runtime configuration for a dedicated K3s server.
+
 For a reproducible local Kubernetes deployment, see
 [local Kubernetes setup and verification](docs/local-kubernetes.md). It uses a
 pinned kind cluster, internal Services and persistent local database storage;

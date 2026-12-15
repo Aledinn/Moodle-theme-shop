@@ -1,6 +1,14 @@
-node_modules
-dist
-.cache
-.env*
-tests
-README.md
+# The website image consumes only build inputs and the checked-in public design.
+**
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!src/
+!src/**
+!public/
+!public/design/
+!public/design/**
+!nginx/
+!nginx/default.conf.template

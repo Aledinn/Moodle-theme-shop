@@ -9,10 +9,11 @@ import { chromium } from "playwright";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const project = `moodle-shop-check-${randomUUID().slice(0, 8)}`;
 const args = ["compose", "-f", "compose.local.yml", "-p", project];
+let accountOrigin = "";
 function compose(command, { input, capture = false } = {}) {
   return execFileSync("docker", [...args, ...command], {
     cwd: root,
-    env: { ...process.env, WEB_PORT: "0" },
+    env: { ...process.env, WEB_PORT: "0", SHOP_PUBLIC_ORIGIN: accountOrigin, SHOP_LOCAL_REGISTRATION: String(!!accountOrigin) },
     input,
     encoding: "utf8",
     stdio: capture ? ["pipe", "pipe", "inherit"] : ["pipe", "inherit", "inherit"],
@@ -137,6 +138,28 @@ try {
   assert.ok(recovered, "API recovers after container replacement without restarting Nginx");
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.getByRole('heading', { name: fixture.name, exact: true }).waitFor();
+  // Enable local-only registration on this same disposable stack.
+  accountOrigin = `http://localhost:${port}`;
+  compose(["up", "-d", "--no-deps", "--force-recreate", "backend"]);
+  let accountReady = false;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const response = await get("/api/account/state");
+    if (response.ok && (await response.json()).registration) {
+      accountReady = true;
+      break;
+    }
+    await setTimeout(1000);
+  }
+  assert.ok(accountReady, "local account registration is ready");
+  execFileSync(process.execPath, [fileURLToPath(new URL("accounts-browser.mjs", import.meta.url))], {
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    env: { ...process.env, WEB_URL: accountOrigin, COMPOSE_PROJECT_NAME: project },
+    stdio: "inherit",
+    timeout: 120_000,
+  });
+  const retainedDownload = await get(`/api/themes/${id}/download`);
+  assert.equal(retainedDownload.status, 200);
+  assert.deepEqual(JSON.parse(await retainedDownload.text()), fixture);
   console.log(`Container smoke passed: ${project}; fresh DB, catalog, details refresh, download, errors, assets, outage and recovery.`);
 } catch (error) {
   await mkdir(".cache/ci", { recursive: true });

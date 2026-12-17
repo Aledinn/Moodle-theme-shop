@@ -1,0 +1,91 @@
+package accounts
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
+)
+
+const challengeLifetime = 3 * time.Minute
+const sessionLifetime = 30 * 24 * time.Hour
+const recentWindow = 5 * time.Minute
+
+type Service struct {
+	db           *sql.DB
+	web          *webauthn.WebAuthn
+	origin       string
+	secure       bool
+	registration bool
+	production   bool
+}
+
+// An empty origin disables account flows while allowing the catalog to run.
+func New(db *sql.DB, origin string, production, localRegistration bool) (*Service, error) {
+	s := &Service{db: db, origin: origin, production: production}
+	if origin == "" && !localRegistration {
+		return s, nil
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || u.User != nil ||
+		origin != u.Scheme+"://"+u.Host || strings.ToLower(u.Host) != u.Host {
+		return nil, errors.New("SHOP_PUBLIC_ORIGIN must be a canonical origin")
+	}
+	host := u.Hostname()
+	s.secure = u.Scheme == "https"
+	if !s.secure && (production || u.Scheme != "http" || host != "localhost") {
+		return nil, errors.New("SHOP_PUBLIC_ORIGIN requires HTTPS outside local loopback development")
+	}
+	if production && (net.ParseIP(host) != nil || !strings.Contains(host, ".") || strings.HasSuffix(host, ".")) {
+		return nil, errors.New("production SHOP_PUBLIC_ORIGIN requires a DNS hostname")
+	}
+	if port := u.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 || strconv.FormatUint(number, 10) != port {
+			return nil, errors.New("SHOP_PUBLIC_ORIGIN requires a valid, canonical port")
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return nil, errors.New("SHOP_PUBLIC_ORIGIN requires a port number after the colon")
+	}
+	if (s.secure && u.Port() == "443") || (!s.secure && u.Port() == "80") {
+		return nil, errors.New("SHOP_PUBLIC_ORIGIN must omit the default port")
+	}
+	if localRegistration && (production || host != "localhost") {
+		return nil, errors.New("SHOP_LOCAL_REGISTRATION is limited to localhost development until issue #39")
+	}
+	s.registration = localRegistration
+	s.web, err = webauthn.New(&webauthn.Config{
+		RPID:          host,
+		RPDisplayName: "Moodle Theme Shop",
+		RPOrigins:     []string{origin},
+		AuthenticatorSelection: protocol.AuthenticatorSelection{
+			ResidentKey:      protocol.ResidentKeyRequirementRequired,
+			UserVerification: protocol.VerificationRequired,
+		},
+		Timeouts: webauthn.TimeoutsConfig{
+			Registration: webauthn.TimeoutConfig{Enforce: true, Timeout: challengeLifetime},
+			Login:        webauthn.TimeoutConfig{Enforce: true, Timeout: challengeLifetime},
+		},
+	})
+	return s, err
+}
+
+func (s *Service) CheckReady(ctx context.Context) error {
+	if s.web == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.recovery_email,
+		p.credential, s.token_hash, s.expires_at, c.ceremony
+		FROM shop_accounts a
+		LEFT JOIN shop_passkeys p ON p.account_id=a.id
+		LEFT JOIN shop_sessions s ON s.account_id=a.id
+		LEFT JOIN shop_challenges c ON c.account_id=a.id LIMIT 0`)
+	return err
+}

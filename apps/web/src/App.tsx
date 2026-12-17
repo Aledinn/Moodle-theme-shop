@@ -1,4 +1,5 @@
-﻿import { useCallback, useEffect, useRef, useState } from "react";
+﻿import { Account } from "./Account";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listThemes } from "./api";
 import { useRequest } from "./useRequest";
 import { ThemeDetails } from "./ThemeDetails";
@@ -12,6 +13,7 @@ import {
 import type { Filters } from "./catalog";
 
 export function App() {
+  if (window.location.pathname === "/account") return <Account />;
   const match = /^\/themes\/([^/]+)\/?$/.exec(window.location.pathname);
   if (!match) return <CatalogApp />;
   try {
@@ -222,6 +224,7 @@ export function CatalogApp() {
           )}
           <button onClick={guide}>HOW IT WORKS</button>
           <button onClick={guide}>GUIDES</button>
+          <a href="/account">Account</a>
         </nav>
         <a className="saved-link" href={sample ? "/" : "/?preview=design"}>
           <Icon name="star" />

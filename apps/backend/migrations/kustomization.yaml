@@ -5,3 +5,4 @@ configMapGenerator:
     files:
       - 000-local.sql
       - 001.sql
+      - 002-accounts.sql

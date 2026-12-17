@@ -116,18 +116,26 @@ cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=root \
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
   --file=apps/backend/migrations/001.sql
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
+  --file=apps/backend/migrations/002-accounts.sql
+cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
   --file="$PROD/grant-runtime.sql"
 kubectl --context "$CTX" -n "$NS" rollout status deployment/backend --timeout=180s
 kubectl --context "$CTX" -n "$NS" rollout status deployment/web --timeout=180s
 ```
 
 The migration role owns the catalog schema and can manage its objects. The
-runtime role can connect to the catalog, use its schema, and select and insert
-themes. Reapply explicit runtime grants for future schema changes that require
-them. Close the SQL tunnel after use. A missing Secret prevents the pod from
+runtime role can read the catalog and manage rows in the account tables.
+Reapply explicit runtime grants for future schema changes that require them.
+Close the SQL tunnel after use. A missing Secret prevents the pod from
 launching. The backend exits before binding HTTP when production credentials are
 missing, malformed or rejected, or when server trust or hostname checks fail.
-It remains unready until it can query the initialized catalog.
+It remains unready until it can query the initialized catalog and, when accounts
+are configured, the account schema. To serve account endpoints, set
+`SHOP_PUBLIC_ORIGIN` in the operator-managed production API ConfigMap to the
+exact deployed browser origin, such as `https://shop.example.org`. The backend
+derives the WebAuthn RP ID from that origin's hostname. Keep public registration
+disabled pending [#39](https://github.com/Aledinn/Moodle-theme-shop/issues/39).
+See the [account lifecycle](accounts.md) for retention and recovery boundaries.
 
 ## Rotation and diagnostics
 

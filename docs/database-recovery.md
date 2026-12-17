@@ -6,6 +6,7 @@ It uses a serializable, read-only SQL transaction and records its timestamp.
 The artifact keeps IDs as decimal strings and retains metadata and JSONB rules.
 A restore inserts the rows in a single serializable transaction into the existing
 schema. Apply the migration on a fresh CockroachDB cluster before restoring.
+Account data is outside this backup and restore workflow. See [account retention](accounts.md).
 Later schema changes must update this workflow and its format if they change the
 data that needs recovery.
 

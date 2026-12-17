@@ -342,3 +342,70 @@
     transform: none;
   }
 }
+
+.account-page {
+  width: min(100% - 2rem, 46rem);
+  margin: 2rem auto;
+  font-size: 1.15rem;
+}
+
+.account-page section {
+  border-top: 2px solid var(--rule);
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+}
+
+.account-page fieldset {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  margin: 0 0 1rem;
+  padding: 1rem;
+}
+
+.account-page legend,
+.account-page label {
+  font-weight: 700;
+}
+
+.account-page input:not([type="checkbox"]) {
+  display: block;
+  width: min(100%, 24rem);
+  border: 1px solid var(--rule);
+  padding: .5rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.account-page small {
+  display: block;
+}
+
+.account-page button {
+  margin: .4rem .5rem .4rem 0;
+  padding: .45rem .7rem;
+  border: 1px solid var(--rule);
+  font: inherit;
+  font-weight: 700;
+}
+
+.account-page [role="alert"],
+.account-page [role="status"] {
+  margin-bottom: .5rem;
+}
+
+.account-page [role="alert"] {
+  color: var(--red-hover);
+}
+
+.account-page ul {
+  padding-left: 1.2rem;
+}
+
+.account-page li button {
+  margin-left: .5rem;
+}
+
+.account-page #account-delete ~ label {
+  display: block;
+}

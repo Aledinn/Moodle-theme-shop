@@ -29,6 +29,8 @@ export async function verifyRecovery({ root, state, run, k, sql, rollout, portFo
     sql(`INSERT INTO themes (id, name, site, author, description, version, rules) VALUES (${row.id}, ${values.join(', ')});`);
   }
   await verifyDownloads(await portForward('backend'));
+  sql(`INSERT INTO shop_accounts (id, nickname, recovery_email)
+    VALUES ('synthetic-recovery-account', 'RecoveryFixture', 'fixture@example.test');`);
 
   const executable = resolve(state, process.platform === 'win32' ? 'catalog-recovery.exe' : 'catalog-recovery');
   run('go', ['-C', 'apps/backend', 'build', '-o', executable, './cmd/catalog-recovery'], { timeout: 180_000 });
@@ -75,6 +77,7 @@ export async function verifyRecovery({ root, state, run, k, sql, rollout, portFo
 
   const corrupt = resolve(state, 'corrupt-backup.json');
   const original = readFileSync(artifact, 'utf8');
+  assert.doesNotMatch(original, /synthetic-recovery-account|RecoveryFixture|fixture@example\.test/);
   const damaged = original.replace('"name":"Active Editing Theme"', '"name":"Active Editing Theme damaged"');
   assert.notEqual(damaged, original, 'fixture corruption changes bytes while retaining the checksum');
   writeFileSync(corrupt, damaged, { mode: 0o600 });
@@ -88,6 +91,9 @@ export async function verifyRecovery({ root, state, run, k, sql, rollout, portFo
   const api = await portForward('backend', 8080, target);
   assert.deepEqual(await (await get(api, '/api/themes')).json(), { items: [], nextCursor: null });
   console.log(restore(artifact).trim());
+  const restoredAccounts = k(['exec', 'db-0', '--', '/cockroach/cockroach', 'sql', '--insecure',
+    '--database=mydb', '--format=tsv', '-e', 'SELECT count(*) FROM shop_accounts'], { capture: true }, target);
+  assert.equal(restoredAccounts.trim().split(/\r?\n/).at(-1), '0', 'catalog restore leaves the account store empty');
 
   const summaries = dataset.map(({ rules, ...metadata }) => metadata);
   const list = await (await get(api, '/api/themes')).json();

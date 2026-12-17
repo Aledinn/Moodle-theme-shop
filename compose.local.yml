@@ -18,7 +18,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    entrypoint: [/bin/bash, -e, -o, pipefail, -c, 'cat /migrations/000-local.sql /migrations/001.sql | /cockroach/cockroach sql --insecure --host=db:26257']
+    entrypoint: [/bin/bash, -e, -o, pipefail, -c, 'cat /migrations/000-local.sql /migrations/001.sql /migrations/002-accounts.sql | /cockroach/cockroach sql --insecure --host=db:26257']
     volumes:
       - ./apps/backend/migrations:/migrations:ro
     restart: "no"
@@ -37,6 +37,8 @@ services:
       PGUSER: root
       PGPASSWORD: ""
       PGDATABASE: mydb
+      SHOP_PUBLIC_ORIGIN: "${SHOP_PUBLIC_ORIGIN:-}"
+      SHOP_LOCAL_REGISTRATION: "${SHOP_LOCAL_REGISTRATION:-false}"
     restart: on-failure
 
   web:

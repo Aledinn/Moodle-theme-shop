@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"moodle-theme-shop-backend/internal/accounts"
 	"moodle-theme-shop-backend/internal/server"
 	"moodle-theme-shop-backend/internal/telemetry"
 	"moodle-theme-shop-backend/internal/themes"
@@ -39,13 +40,23 @@ func run() error {
 
 	store := themes.NewCockroachStore(db)
 
-	router := themes.NewRouter(store)
+	production := os.Getenv("SHOP_PROFILE") == "production"
+	accountService, err := accounts.New(db, os.Getenv("SHOP_PUBLIC_ORIGIN"), production, os.Getenv("SHOP_LOCAL_REGISTRATION") == "true")
+	if err != nil {
+		db.Close()
+		return err
+	}
+	router := accountService.Handler(themes.NewRouter(store))
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 	t := telemetry.New(db, logger)
-	s := server.New(config, wrapRouter(router), t.CheckReady(store.CheckReady))
-	production := os.Getenv("SHOP_PROFILE") == "production"
+	s := server.New(config, wrapRouter(router), t.CheckReady(func(ctx context.Context) error {
+		if err := store.CheckReady(ctx); err != nil {
+			return err
+		}
+		return accountService.CheckReady(ctx)
+	}))
 	s.HTTP.Handler = t.Wrap(s.HTTP.Handler, !production)
 	metricsAddr := os.Getenv("METRICS_ADDR")
 	if metricsAddr == "" || production {

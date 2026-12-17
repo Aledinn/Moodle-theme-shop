@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const project = process.env.COMPOSE_PROJECT_NAME;
+const origin = process.env.WEB_URL;
+if (!project || !/^moodle-shop-check-[a-z0-9]+$|^shop-issue38$/.test(project) ||
+    !/^http:\/\/localhost:\d+$/.test(origin ?? "")) {
+  throw new Error("Run the account check against the isolated local container smoke stack.");
+}
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+
+function compose(args) {
+  return execFileSync("docker", ["compose", "-f", "compose.local.yml", "-p", project, ...args], {
+    cwd: root, encoding: "utf8", timeout: 15_000,
+  });
+}
+function sql(statement) {
+  return compose(["exec", "-T", "db", "cockroach", "sql", "--insecure", "--database=mydb", "--format=tsv", "--execute", statement]).trim();
+}
+
+async function request(page, path, status, { method = "POST", data, headers = {} } = {}) {
+  const response = await page.request.fetch(`${origin}/api/account/${path}`, {
+    method, data, headers: { Origin: origin, ...headers }, timeout: 10_000,
+  });
+  assert.equal(response.status(), status, `${method} ${path}`);
+  return status === 200 ? response.json() : undefined;
+}
+
+function state(page) {
+  return request(page, "state", 200, { method: "GET" });
+}
+
+async function authenticator(cdp) {
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+    },
+  });
+  return authenticatorId;
+}
+
+async function client(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  return { cdp, id: await authenticator(cdp) };
+}
+
+async function credential(page, options, create = false) {
+  return page.evaluate(async ({ publicKey, create }) => {
+    const signal = AbortSignal.timeout(10_000);
+    const key = create
+      ? await navigator.credentials.create({ signal, publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(publicKey) })
+      : await navigator.credentials.get({ signal, publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey) });
+    return key.toJSON();
+  }, { ...options, create });
+}
+
+async function fillAndSign(page, nickname, name) {
+  await page.getByLabel("Nickname", { exact: true }).fill(nickname);
+  await page.getByRole("button", { name, exact: true }).click();
+}
+
+const browser = await chromium.launch();
+try {
+  const alice = await browser.newPage({ viewport: { width: 320, height: 800 } });
+  alice.setDefaultTimeout(10_000);
+  const aliceDevice = await client(alice);
+  const bob = await browser.newPage();
+  const bobDevice = await client(bob);
+
+  // The account UI is reachable by keyboard from the catalog.
+  await alice.goto(origin);
+  const accountLink = alice.getByRole("link", { name: "Account", exact: true });
+  await accountLink.focus();
+  await alice.keyboard.press("Enter");
+  await alice.getByRole("heading", { name: "Account", exact: true }).waitFor();
+  assert.ok(await alice.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  await fillAndSign(alice, "BrowserAlice", "Create account");
+  await alice.getByText("Signed in as").waitFor();
+  assert.equal((await state(alice)).profile.nickname, "BrowserAlice");
+  const sessionCookie = (await alice.context().cookies()).find(({ name }) => name === "shop-session");
+  assert.ok(sessionCookie.httpOnly);
+  assert.equal(sessionCookie.sameSite, "Strict");
+  assert.equal(sessionCookie.path, "/");
+
+  await request(bob, "register/begin", 409, { data: { nickname: "browserALICE" } });
+  await request(bob, "register/begin", 400, { data: { nickname: "bad name" } });
+  await request(bob, "register/begin", 403, {
+    data: { nickname: "BrowserBob" }, headers: { Origin: "http://localhost:9099" },
+  });
+
+  // Two valid enrollments for the same nickname can race. Only one commits.
+  await bob.goto(`${origin}/account`);
+  const rival = await browser.newPage();
+  await client(rival);
+  await rival.goto(`${origin}/account`);
+  const bobOptions = await request(bob, "register/begin", 200, { data: { nickname: "BrowserBob" } });
+  const rivalOptions = await request(rival, "register/begin", 200, { data: { nickname: "browserbob" } });
+  const bobRegistration = await credential(bob, bobOptions, true);
+  const rivalRegistration = await credential(rival, rivalOptions, true);
+  await request(bob, "register/finish", 204, { data: bobRegistration });
+  await request(rival, "register/finish", 409, { data: rivalRegistration });
+  await request(bob, "register/finish", 401, { data: bobRegistration });
+  await rival.close();
+
+  const aliceProfile = (await state(alice)).profile;
+  const bobProfile = (await state(bob)).profile;
+  assert.equal(bobProfile.nickname, "BrowserBob");
+  assert.ok(bobProfile.passkeys.every(({ id }) => id !== aliceProfile.passkeys[0].id));
+  for (const [path, method, data] of [
+    [`passkeys/${aliceProfile.passkeys[0].id}`, "DELETE"],
+    [`sessions/${aliceProfile.sessions[0].id}`, "DELETE"],
+  ]) {
+    await request(bob, path, 404, { method, data });
+  }
+  await request(bob, "settings/BrowserAlice", 404, { method: "DELETE" });
+  await request(bob, "nickname", 400, { method: "PATCH", data: { nickname: "Changed", account: "BrowserAlice" } });
+  await request(bob, "nickname", 409, { method: "PATCH", data: { nickname: "browseralice" } });
+  await request(alice, `passkeys/${aliceProfile.passkeys[0].id}`, 409, { method: "DELETE" });
+
+  await alice.getByLabel("Nickname", { exact: true }).fill("BrowserAlice2");
+  await alice.getByRole("button", { name: "Save nickname" }).click();
+  await alice.getByText("Nickname saved.").waitFor();
+  assert.equal((await state(alice)).profile.nickname, "BrowserAlice2");
+  await alice.getByLabel("Email (optional)", { exact: true }).fill("alice@example.test");
+  await alice.getByRole("button", { name: "Save recovery email" }).click();
+  await alice.getByText("Recovery email setting saved.").waitFor();
+  assert.equal((await state(alice)).profile.recoveryEmail, "alice@example.test");
+
+  const aliceOriginal = await aliceDevice.cdp.send("WebAuthn.getCredentials", { authenticatorId: aliceDevice.id });
+  await aliceDevice.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: aliceDevice.id });
+  aliceDevice.id = await authenticator(aliceDevice.cdp);
+  await alice.getByRole("button", { name: "Add passkey" }).click();
+  await alice.getByText("Passkey added.").waitFor();
+  const afterAdd = (await state(alice)).profile;
+  assert.equal(afterAdd.passkeys.length, 2);
+
+  // Stale authorization fails even when a valid old session cookie is present.
+  sql("UPDATE shop_sessions SET verified_at=now()-INTERVAL '6 minutes' WHERE account_id=(SELECT id FROM shop_accounts WHERE nickname='BrowserAlice2')");
+  await request(alice, `passkeys/${aliceProfile.passkeys[0].id}`, 403, { method: "DELETE" });
+  await request(alice, "settings", 403, { method: "DELETE" });
+  await request(alice, "recovery-email", 403, { method: "PUT", data: { email: "" } });
+  await alice.getByRole("button", { name: "Confirm identity with passkey" }).click();
+  await alice.getByText("Identity confirmed.").waitFor();
+  const oldSession = await browser.newPage();
+  await oldSession.context().addCookies([sessionCookie]);
+  assert.equal((await state(oldSession)).profile, null);
+  await oldSession.close();
+
+  const originalIndex = (await state(alice)).profile.passkeys.findIndex(({ id }) => id === aliceProfile.passkeys[0].id);
+  await alice.getByRole("button", { name: `Remove passkey ${originalIndex + 1}` }).click();
+  await alice.getByText("Passkey removed.").waitFor();
+  await alice.getByLabel("Email (optional)", { exact: true }).fill("");
+  await alice.getByRole("button", { name: "Save recovery email" }).click();
+  await alice.getByText("Recovery email setting saved.").waitFor();
+  assert.equal((await state(alice)).profile.recoveryEmail, "");
+
+  const aliceBackup = await aliceDevice.cdp.send("WebAuthn.getCredentials", { authenticatorId: aliceDevice.id });
+  const otherSession = await browser.newPage();
+  const otherDevice = await client(otherSession);
+  await otherDevice.cdp.send("WebAuthn.addCredential", {
+    authenticatorId: otherDevice.id, credential: aliceBackup.credentials[0],
+  });
+  await otherSession.goto(`${origin}/account`);
+  await fillAndSign(otherSession, "BROWSERALICE2", "Sign in");
+  await otherSession.getByText("Signed in as").waitFor();
+  const updatedBackup = await otherDevice.cdp.send("WebAuthn.getCredentials", { authenticatorId: otherDevice.id });
+  await aliceDevice.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: aliceDevice.id });
+  aliceDevice.id = await authenticator(aliceDevice.cdp);
+  await aliceDevice.cdp.send("WebAuthn.addCredential", {
+    authenticatorId: aliceDevice.id, credential: updatedBackup.credentials[0],
+  });
+  await alice.reload();
+  await alice.getByRole("button", { name: /Revoke session started/ }).click();
+  await alice.getByText("Session revoked.").waitFor();
+  assert.equal((await state(otherSession)).profile, null);
+  await request(otherSession, "nickname", 401, { method: "PATCH", data: { nickname: "Revoked" } });
+
+  const logoutCookie = (await alice.context().cookies()).find(({ name }) => name === "shop-session");
+  await alice.getByRole("button", { name: "Sign out", exact: true }).click();
+  await alice.getByText("Signed out.").waitFor();
+  assert.equal((await state(alice)).profile, null);
+
+  const signedOut = await browser.newPage();
+  await signedOut.context().addCookies([logoutCookie]);
+  assert.equal((await state(signedOut)).profile, null);
+  await signedOut.close();
+
+  // Nickname sign-in only offers the remaining credential after removal.
+  const removed = await browser.newPage();
+  const removedDevice = await client(removed);
+  await removedDevice.cdp.send("WebAuthn.addCredential", {
+    authenticatorId: removedDevice.id, credential: aliceOriginal.credentials[0],
+  });
+  await removed.goto(`${origin}/account`);
+  const allowed = await request(removed, "login/begin", 200, { data: { nickname: "BrowserAlice2" } });
+  assert.ok(allowed.publicKey.allowCredentials.every(({ id }) => id !== aliceProfile.passkeys[0].id));
+  await removed.close();
+
+  const expired = await request(alice, "login/begin", 200, { data: { nickname: "BrowserAlice2" } });
+  const expiredResponse = await credential(alice, expired);
+  sql("UPDATE shop_challenges SET expires_at=now()-INTERVAL '1 second' WHERE purpose='login' AND nickname='BrowserAlice2'");
+  await request(alice, "login/finish", 401, { data: expiredResponse });
+
+  const login = await request(alice, "login/begin", 200, { data: { nickname: "BrowserAlice2" } });
+  const assertion = await credential(alice, login);
+  const attempts = await Promise.all([0, 1].map(() => alice.request.post(`${origin}/api/account/login/finish`, {
+    headers: { Origin: origin }, data: assertion, timeout: 10_000,
+  })));
+  assert.deepEqual(attempts.map((response) => response.status()).sort(), [204, 401]);
+
+  // A virtual authenticator can sign on another port of the same RP host.
+  // The backend must enforce WebAuthn's client origin as well as the HTTP Origin.
+  const foreign = `http://localhost:${new URL(origin).port === "65534" ? "65533" : "65534"}`;
+  await alice.route(`${foreign}/`, (route) => route.fulfill({ contentType: "text/html", body: "<title>Alternate loopback origin</title>" }));
+  await alice.goto(foreign);
+  const foreignOptions = await request(alice, "login/begin", 200, { data: { nickname: "BrowserAlice2" } });
+  const foreignAssertion = await credential(alice, foreignOptions);
+  await request(alice, "login/finish", 401, { data: foreignAssertion });
+  await alice.goto(`${origin}/account`);
+
+  const wrongRP = await request(alice, "register/begin", 200, { data: { nickname: "WrongRPAccount" } });
+  const otherOrigin = "http://wrong-rp.localhost";
+  await alice.route(`${otherOrigin}/account`, (route) => route.fulfill({ contentType: "text/html", body: "<title>Alternate loopback RP</title>" }));
+  await alice.goto(`${otherOrigin}/account`);
+  // For a none-attestation registration, isolate the server RP ID check:
+  // use authenticator data from a second RP with the configured client origin.
+  wrongRP.publicKey.rp.id = "wrong-rp.localhost";
+  const wrongRegistration = await credential(alice, wrongRP, true);
+  const wrongClient = JSON.parse(Buffer.from(wrongRegistration.response.clientDataJSON, "base64url").toString());
+  wrongClient.origin = origin;
+  wrongRegistration.response.clientDataJSON = Buffer.from(JSON.stringify(wrongClient)).toString("base64url");
+  await request(alice, "register/finish", 401, { data: wrongRegistration });
+  assert.match(sql("SELECT count(*) FROM shop_accounts WHERE nickname='WrongRPAccount'"), /\b0$/);
+
+  // Membership is checked again at finish, after a valid credential was created.
+  const beforeBan = await request(bob, "login/begin", 200, { data: { nickname: "BrowserBob" } });
+  const bannedAssertion = await credential(bob, beforeBan);
+  sql("UPDATE shop_accounts SET status='banned' WHERE nickname='BrowserBob'");
+  await request(bob, "login/finish", 401, { data: bannedAssertion });
+  await request(bob, "login/begin", 401, { data: { nickname: "BrowserBob" } });
+  await request(bob, "nickname", 401, { method: "PATCH", data: { nickname: "Banned" } });
+  await request(bob, "settings", 401, { method: "DELETE" });
+  assert.equal((await state(bob)).profile, null);
+  await request(bob, "logout", 204);
+  await bobDevice.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: bobDevice.id });
+
+  await alice.goto(`${origin}/account`);
+  const remainingLogin = await request(otherSession, "login/begin", 200, { data: { nickname: "BrowserAlice2" } });
+  await request(otherSession, "login/finish", 204, { data: await credential(alice, remainingLogin) });
+  assert.equal((await state(otherSession)).profile.nickname, "BrowserAlice2");
+  const pending = await request(alice, "login/begin", 200, { data: { nickname: "BrowserAlice2" } });
+  const aliceId = sql("SELECT id FROM shop_accounts WHERE nickname='BrowserAlice2'").split("\n").at(-1);
+  await alice.getByLabel("I want to permanently delete this account.").check();
+  await alice.getByRole("button", { name: "Delete account", exact: true }).click();
+  await alice.getByText("Account deleted.").waitFor();
+  assert.equal((await state(alice)).profile, null);
+  const afterDeletion = await credential(alice, pending);
+  await request(alice, "login/finish", 401, { data: afterDeletion });
+  await request(alice, "login/begin", 401, { data: { nickname: "BrowserAlice2" } });
+  assert.match(aliceId, /^[A-Za-z0-9_-]{86}$/);
+  for (const table of ["shop_sessions", "shop_passkeys", "shop_challenges"]) {
+    assert.match(sql(`SELECT count(*) FROM ${table} WHERE account_id='${aliceId}'`), /\b0$/);
+  }
+  assert.match(sql(`SELECT count(*) FROM shop_accounts WHERE id='${aliceId}'`), /\b0$/);
+  assert.equal((await state(otherSession)).profile, null);
+  await request(alice, "register/begin", 200, { data: { nickname: "BrowserAlice2" } });
+
+  assert.equal((await alice.request.get(`${origin}/api/themes`)).status(), 200);
+  const legacy = compose(["exec", "-T", "web", "sh", "-c",
+    "wget -S -O /dev/null --post-data='{}' http://backend:8080/themes 2>&1 || true"]);
+  assert.match(legacy, /HTTP\/1\.1 403/);
+  console.log("Virtual passkey registration, authentication, settings and rejection checks passed.");
+} finally {
+  await browser.close();
+}

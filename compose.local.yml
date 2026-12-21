@@ -18,7 +18,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    entrypoint: [/bin/bash, -e, -o, pipefail, -c, 'cat /migrations/000-local.sql /migrations/001.sql /migrations/002-accounts.sql | /cockroach/cockroach sql --insecure --host=db:26257']
+    entrypoint: [/bin/bash, -e, -o, pipefail, -c, 'cat /migrations/000-local.sql /migrations/001.sql /migrations/002-accounts.sql /migrations/003-agreements.sql | /cockroach/cockroach sql --insecure --host=db:26257']
     volumes:
       - ./apps/backend/migrations:/migrations:ro
     restart: "no"
@@ -60,3 +60,4 @@ services:
 
 volumes:
   local-db:
+

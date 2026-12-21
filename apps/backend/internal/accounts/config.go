@@ -58,7 +58,7 @@ func New(db *sql.DB, origin string, production, localRegistration bool) (*Servic
 		return nil, errors.New("SHOP_PUBLIC_ORIGIN must omit the default port")
 	}
 	if localRegistration && (production || host != "localhost") {
-		return nil, errors.New("SHOP_LOCAL_REGISTRATION is limited to localhost development until issue #39")
+		return nil, errors.New("SHOP_LOCAL_REGISTRATION is limited to localhost development until public abuse protections are implemented")
 	}
 	s.registration = localRegistration
 	s.web, err = webauthn.New(&webauthn.Config{
@@ -82,10 +82,11 @@ func (s *Service) CheckReady(ctx context.Context) error {
 		return nil
 	}
 	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.recovery_email,
-		p.credential, s.token_hash, s.expires_at, c.ceremony
+		p.credential, s.token_hash, s.expires_at, c.ceremony, c.agreement_version, g.version
 		FROM shop_accounts a
 		LEFT JOIN shop_passkeys p ON p.account_id=a.id
 		LEFT JOIN shop_sessions s ON s.account_id=a.id
-		LEFT JOIN shop_challenges c ON c.account_id=a.id LIMIT 0`)
+		LEFT JOIN shop_challenges c ON c.account_id=a.id
+ LEFT JOIN shop_agreements g ON g.account_id=a.id LIMIT 0`)
 	return err
 }

@@ -1,3 +1,4 @@
+import { LegalLinks, LegalPage, legalLinks } from "./Legal";
 ﻿import { Account } from "./Account";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listThemes } from "./api";
@@ -13,6 +14,7 @@ import {
 import type { Filters } from "./catalog";
 
 export function App() {
+  if (legalLinks.some(link => link.path === window.location.pathname)) return <LegalPage path={window.location.pathname} />;
   if (window.location.pathname === "/account") return <Account />;
   const match = /^\/themes\/([^/]+)\/?$/.exec(window.location.pathname);
   if (!match) return <CatalogApp />;
@@ -589,6 +591,7 @@ export function CatalogApp() {
           {!sample && data && !busy && !hasNext && (
             <p role="status" className="catalog-end">End of results.</p>
           )}
+          <LegalLinks />
           <footer className="catalog__footer">
             <p aria-live="polite">
               {sample

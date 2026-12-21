@@ -49,11 +49,12 @@ type sessionView struct {
 }
 
 type profile struct {
-	Nickname string        `json:"nickname"`
-	Role     string        `json:"role"`
-	Email    string        `json:"recoveryEmail"`
-	Passkeys []passkeyView `json:"passkeys"`
-	Sessions []sessionView `json:"sessions"`
+	AgreementCurrent bool          `json:"agreementCurrent"`
+	Nickname         string        `json:"nickname"`
+	Role             string        `json:"role"`
+	Email            string        `json:"recoveryEmail"`
+	Passkeys         []passkeyView `json:"passkeys"`
+	Sessions         []sessionView `json:"sessions"`
 }
 
 func storedCredentials(ctx context.Context, tx *sql.Tx, owner string) ([]webauthn.Credential, error) {
@@ -104,7 +105,8 @@ func (s *Service) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		Enabled      bool     `json:"enabled"`
 		Registration bool     `json:"registration"`
 		Profile      *profile `json:"profile"`
-	}{Enabled: s.web != nil, Registration: s.registration}
+		Agreement    string   `json:"agreement"`
+	}{Enabled: s.web != nil, Registration: s.registration, Agreement: agreementVersion}
 	if !result.Enabled || s.cookieHash(r, "session") == nil {
 		return result, nil
 	}
@@ -125,6 +127,9 @@ func (s *Service) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	p := profile{
 		Nickname: u.nickname, Role: u.role, Email: u.email,
 		Passkeys: []passkeyView{}, Sessions: []sessionView{},
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_agreements WHERE account_id=$1 AND version=$2)`, u.id, agreementVersion).Scan(&p.AgreementCurrent); err != nil {
+		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, created_at FROM shop_passkeys WHERE account_id=$1 ORDER BY created_at,id`, u.id)
 	if err != nil {

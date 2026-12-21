@@ -43,6 +43,7 @@ func (s *Service) Handler(catalog http.Handler) http.Handler {
 		s.route(mux, "POST", "/"+purpose+"/begin", s.begin(purpose))
 		s.route(mux, "POST", "/"+purpose+"/finish", s.finish(purpose))
 	}
+	s.route(mux, "POST", "/agreements", s.acceptAgreement)
 	s.route(mux, "POST", "/logout", s.logout)
 	s.route(mux, "PATCH", "/nickname", s.changeNickname)
 	s.route(mux, "PUT", "/recovery-email", s.changeEmail)

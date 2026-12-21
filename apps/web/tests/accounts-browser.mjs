@@ -21,6 +21,7 @@ function sql(statement) {
 }
 
 async function request(page, path, status, { method = "POST", data, headers = {} } = {}) {
+  if (path === "register/begin" && data && !("accepted" in data)) data = { ...data, accepted: true, agreement: "2026-12-21-draft1" };
   const response = await page.request.fetch(`${origin}/api/account/${path}`, {
     method, data, headers: { Origin: origin, ...headers }, timeout: 10_000,
   });
@@ -60,6 +61,12 @@ async function credential(page, options, create = false) {
 
 async function fillAndSign(page, nickname, name) {
   await page.getByLabel("Nickname", { exact: true }).fill(nickname);
+  if (name === "Create account") {
+    const acceptance = page.getByRole("checkbox", { name: /I accept the Terms/ });
+    assert.equal(await acceptance.isChecked(), false);
+    await acceptance.focus();
+    await page.keyboard.press("Space");
+  }
   await page.getByRole("button", { name, exact: true }).click();
 }
 
@@ -87,6 +94,9 @@ try {
   assert.equal(sessionCookie.sameSite, "Strict");
   assert.equal(sessionCookie.path, "/");
 
+  await request(bob, "register/begin", 400, { data: { nickname: "Missing", accepted: false } });
+  await request(bob, "register/begin", 400, { data: { nickname: "Stale", accepted: true, agreement: "old" } });
+  assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2026-12-21-draft1/);
   await request(bob, "register/begin", 409, { data: { nickname: "browserALICE" } });
   await request(bob, "register/begin", 400, { data: { nickname: "bad name" } });
   await request(bob, "register/begin", 403, {
@@ -127,7 +137,7 @@ try {
   await alice.getByText("Nickname saved.").waitFor();
   assert.equal((await state(alice)).profile.nickname, "BrowserAlice2");
   await alice.getByLabel("Email (optional)", { exact: true }).fill("alice@example.test");
-  await alice.getByRole("button", { name: "Save recovery email" }).click();
+  await alice.getByRole("button", { name: "Save optional recovery email choice" }).click();
   await alice.getByText("Recovery email setting saved.").waitFor();
   assert.equal((await state(alice)).profile.recoveryEmail, "alice@example.test");
 
@@ -155,7 +165,7 @@ try {
   await alice.getByRole("button", { name: `Remove passkey ${originalIndex + 1}` }).click();
   await alice.getByText("Passkey removed.").waitFor();
   await alice.getByLabel("Email (optional)", { exact: true }).fill("");
-  await alice.getByRole("button", { name: "Save recovery email" }).click();
+  await alice.getByRole("button", { name: "Save optional recovery email choice" }).click();
   await alice.getByText("Recovery email setting saved.").waitFor();
   assert.equal((await state(alice)).profile.recoveryEmail, "");
 
@@ -263,7 +273,7 @@ try {
   await request(alice, "login/finish", 401, { data: afterDeletion });
   await request(alice, "login/begin", 401, { data: { nickname: "BrowserAlice2" } });
   assert.match(aliceId, /^[A-Za-z0-9_-]{86}$/);
-  for (const table of ["shop_sessions", "shop_passkeys", "shop_challenges"]) {
+  for (const table of ["shop_sessions", "shop_passkeys", "shop_challenges", "shop_agreements"]) {
     assert.match(sql(`SELECT count(*) FROM ${table} WHERE account_id='${aliceId}'`), /\b0$/);
   }
   assert.match(sql(`SELECT count(*) FROM shop_accounts WHERE id='${aliceId}'`), /\b0$/);

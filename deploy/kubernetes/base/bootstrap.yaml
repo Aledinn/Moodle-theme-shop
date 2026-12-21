@@ -24,4 +24,3 @@ spec:
       volumes:
         - name: migrations
           configMap: {name: db-migrations}
-

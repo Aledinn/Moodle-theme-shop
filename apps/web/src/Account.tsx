@@ -110,11 +110,12 @@ export function Account() {
       await task();
       setState(await accountRequest<AccountState>("state"));
       setMessage(success);
+      setAccepted(false);
       setConfirmDelete(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The request failed.");
       const refreshed = await accountRequest<AccountState>("state").catch(() => null);
-      if (refreshed) setState(refreshed);
+      if (refreshed) { setState(refreshed); setAccepted(false); }
     } finally {
       setBusy(false);
     }

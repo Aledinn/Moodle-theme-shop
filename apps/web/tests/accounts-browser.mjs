@@ -21,7 +21,7 @@ function sql(statement) {
 }
 
 async function request(page, path, status, { method = "POST", data, headers = {} } = {}) {
-  if (path === "register/begin" && data && !("accepted" in data)) data = { ...data, accepted: true, agreement: "2026-12-21-draft1" };
+  
   const response = await page.request.fetch(`${origin}/api/account/${path}`, {
     method, data, headers: { Origin: origin, ...headers }, timeout: 10_000,
   });
@@ -86,6 +86,12 @@ try {
   await alice.getByRole("heading", { name: "Account", exact: true }).waitFor();
   assert.ok(await alice.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
+  for (const [path, title] of [["terms", "Terms of Use"], ["privacy", "Privacy Notice"], ["content-rules", "Content Rules"]]) {
+    await alice.goto(`${origin}/${path}`);
+    await alice.getByRole("heading", { name: title, exact: true }).waitFor();
+    assert.ok(await alice.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await alice.goto(`${origin}/account`);
   await fillAndSign(alice, "BrowserAlice", "Create account");
   await alice.getByText("Signed in as").waitFor();
   assert.equal((await state(alice)).profile.nickname, "BrowserAlice");
@@ -94,13 +100,14 @@ try {
   assert.equal(sessionCookie.sameSite, "Strict");
   assert.equal(sessionCookie.path, "/");
 
-  await request(bob, "register/begin", 400, { data: { nickname: "Missing", accepted: false } });
+  await request(bob, "register/begin", 400, { data: { nickname: "Missing" } });
+  await request(bob, "register/begin", 400, { data: { nickname: "Declined", accepted: false, agreement: "2026-12-21-draft1" } });
   await request(bob, "register/begin", 400, { data: { nickname: "Stale", accepted: true, agreement: "old" } });
   assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2026-12-21-draft1/);
-  await request(bob, "register/begin", 409, { data: { nickname: "browserALICE" } });
-  await request(bob, "register/begin", 400, { data: { nickname: "bad name" } });
+  await request(bob, "register/begin", 409, { data: { nickname: "browserALICE", accepted: true, agreement: "2026-12-21-draft1" } });
+  await request(bob, "register/begin", 400, { data: { nickname: "bad name", accepted: true, agreement: "2026-12-21-draft1" } });
   await request(bob, "register/begin", 403, {
-    data: { nickname: "BrowserBob" }, headers: { Origin: "http://localhost:9099" },
+    data: { nickname: "BrowserBob", accepted: true, agreement: "2026-12-21-draft1" }, headers: { Origin: "http://localhost:9099" },
   });
 
   // Two valid enrollments for the same nickname can race. Only one commits.
@@ -108,8 +115,8 @@ try {
   const rival = await browser.newPage();
   await client(rival);
   await rival.goto(`${origin}/account`);
-  const bobOptions = await request(bob, "register/begin", 200, { data: { nickname: "BrowserBob" } });
-  const rivalOptions = await request(rival, "register/begin", 200, { data: { nickname: "browserbob" } });
+  const bobOptions = await request(bob, "register/begin", 200, { data: { nickname: "BrowserBob", accepted: true, agreement: "2026-12-21-draft1" } });
+  const rivalOptions = await request(rival, "register/begin", 200, { data: { nickname: "browserbob", accepted: true, agreement: "2026-12-21-draft1" } });
   const bobRegistration = await credential(bob, bobOptions, true);
   const rivalRegistration = await credential(rival, rivalOptions, true);
   await request(bob, "register/finish", 204, { data: bobRegistration });
@@ -233,7 +240,7 @@ try {
   await request(alice, "login/finish", 401, { data: foreignAssertion });
   await alice.goto(`${origin}/account`);
 
-  const wrongRP = await request(alice, "register/begin", 200, { data: { nickname: "WrongRPAccount" } });
+  const wrongRP = await request(alice, "register/begin", 200, { data: { nickname: "WrongRPAccount", accepted: true, agreement: "2026-12-21-draft1" } });
   const otherOrigin = "http://wrong-rp.localhost";
   await alice.route(`${otherOrigin}/account`, (route) => route.fulfill({ contentType: "text/html", body: "<title>Alternate loopback RP</title>" }));
   await alice.goto(`${otherOrigin}/account`);
@@ -268,6 +275,7 @@ try {
   await alice.getByLabel("I want to permanently delete this account.").check();
   await alice.getByRole("button", { name: "Delete account", exact: true }).click();
   await alice.getByText("Account deleted.").waitFor();
+  assert.equal(await alice.getByRole("checkbox", { name: /I accept the Terms/ }).isChecked(), false);
   assert.equal((await state(alice)).profile, null);
   const afterDeletion = await credential(alice, pending);
   await request(alice, "login/finish", 401, { data: afterDeletion });
@@ -278,7 +286,7 @@ try {
   }
   assert.match(sql(`SELECT count(*) FROM shop_accounts WHERE id='${aliceId}'`), /\b0$/);
   assert.equal((await state(otherSession)).profile, null);
-  await request(alice, "register/begin", 200, { data: { nickname: "BrowserAlice2" } });
+  await request(alice, "register/begin", 200, { data: { nickname: "BrowserAlice2", accepted: true, agreement: "2026-12-21-draft1" } });
 
   assert.equal((await alice.request.get(`${origin}/api/themes`)).status(), 200);
   const legacy = compose(["exec", "-T", "web", "sh", "-c",

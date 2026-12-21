@@ -13,9 +13,10 @@ import (
 )
 
 type ceremony struct {
-	user    user
-	session session
-	data    webauthn.SessionData
+	user      user
+	session   session
+	data      webauthn.SessionData
+	agreement string
 }
 
 func (s *Service) begin(purpose string) action {
@@ -32,7 +33,11 @@ func (s *Service) begin(purpose string) action {
 
 		var pending ceremony
 		if purpose == "register" || purpose == "login" {
-			var input nicknameInput
+			var input struct {
+				Nickname  string `json:"nickname"`
+				Agreement string `json:"agreement"`
+				Accepted  bool   `json:"accepted"`
+			}
 			if err := readJSON(r, &input); err != nil {
 				return nil, err
 			}
@@ -40,6 +45,10 @@ func (s *Service) begin(purpose string) action {
 				return nil, failure{400, "Use 3–24 ASCII letters, digits or underscores."}
 			}
 			if purpose == "register" {
+				if !input.Accepted || input.Agreement != agreementVersion {
+					return nil, agreementRequired
+				}
+				pending.agreement = input.Agreement
 				var taken bool
 				err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_accounts WHERE nickname_key=$1)`,
 					strings.ToLower(input.Nickname)).Scan(&taken)
@@ -94,9 +103,9 @@ func (s *Service) begin(purpose string) action {
 			sessionID = &pending.session.id
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO shop_challenges
-			(token_hash, purpose, account_id, nickname, session_id, ceremony, expires_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`, tokenHash(token), purpose, pending.user.id,
-			pending.user.nickname, sessionID, saved, data.Expires); err != nil {
+			(token_hash, purpose, account_id, nickname, session_id, ceremony, expires_at, agreement_version)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tokenHash(token), purpose, pending.user.id,
+			pending.user.nickname, sessionID, saved, data.Expires, pending.agreement); err != nil {
 			return nil, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -119,8 +128,8 @@ func (s *Service) consume(r *http.Request, purpose string) (ceremony, error) {
 	var saved []byte
 	err := s.db.QueryRowContext(r.Context(), `DELETE FROM shop_challenges
 		WHERE token_hash=$1 AND purpose=$2 AND expires_at > now()
-		RETURNING account_id, nickname, coalesce(session_id,''), ceremony`, hash, purpose).
-		Scan(&pending.user.id, &pending.user.nickname, &pending.session.id, &saved)
+		RETURNING account_id, nickname, coalesce(session_id,''), ceremony, agreement_version`, hash, purpose).
+		Scan(&pending.user.id, &pending.user.nickname, &pending.session.id, &saved, &pending.agreement)
 	if err != nil {
 		return pending, missing(err, invalidPasskey)
 	}
@@ -135,6 +144,9 @@ func (s *Service) finish(purpose string) action {
 		pending, err := s.consume(r, purpose)
 		if err != nil {
 			return nil, err
+		}
+		if purpose == "register" && pending.agreement != agreementVersion {
+			return nil, agreementRequired
 		}
 		var raw json.RawMessage
 		if err := readJSON(r, &raw); err != nil {
@@ -184,6 +196,11 @@ func (s *Service) finish(purpose string) action {
 			return nil, err
 		}
 
+		if purpose == "register" {
+			if err := recordAgreement(ctx, tx, u.id); err != nil {
+				return nil, err
+			}
+		}
 		var token string
 		switch purpose {
 		case "login", "register":

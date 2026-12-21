@@ -1,0 +1,34 @@
+package accounts
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+)
+
+// Change this identifier whenever the required documents materially change.
+const agreementVersion = "2026-12-21-draft1"
+
+var agreementRequired = failure{400, "Read and accept the current Terms of Use and Content Rules before continuing."}
+
+func recordAgreement(ctx context.Context, tx *sql.Tx, accountID string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO shop_agreements (account_id, version) VALUES ($1,$2) ON CONFLICT DO NOTHING`, accountID, agreementVersion)
+	return err
+}
+
+func (s *Service) acceptAgreement(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var input struct {
+		Agreement string `json:"agreement"`
+		Accepted  bool   `json:"accepted"`
+	}
+	if err := readJSON(r, &input); err != nil {
+		return nil, err
+	}
+	if !input.Accepted || input.Agreement != agreementVersion {
+		return nil, agreementRequired
+	}
+	_, err := s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
+		return recordAgreement(ctx, tx, u.id)
+	})
+	return nil, err
+}

@@ -118,6 +118,8 @@ cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --d
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
   --file=apps/backend/migrations/002-accounts.sql
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
+  --file=apps/backend/migrations/003-agreements.sql
+cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
   --file="$PROD/grant-runtime.sql"
 kubectl --context "$CTX" -n "$NS" rollout status deployment/backend --timeout=180s
 kubectl --context "$CTX" -n "$NS" rollout status deployment/web --timeout=180s
@@ -134,7 +136,7 @@ are configured, the account schema. To serve account endpoints, set
 `SHOP_PUBLIC_ORIGIN` in the operator-managed production API ConfigMap to the
 exact deployed browser origin, such as `https://shop.example.org`. The backend
 derives the WebAuthn RP ID from that origin's hostname. Keep public registration
-disabled pending [#39](https://github.com/Aledinn/Moodle-theme-shop/issues/39).
+disabled pending [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42) and operator approval of the policy documents.
 See the [account lifecycle](accounts.md) for retention and recovery boundaries.
 
 ## Rotation and diagnostics

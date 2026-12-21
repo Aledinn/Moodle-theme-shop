@@ -20,9 +20,7 @@ docker compose -f compose.local.yml -p shop-accounts-dev up --build --wait
 
 Use the same origin throughout a passkey's lifetime. Leaving the origin unset
 disables account flows. The production profile accepts only an explicit HTTPS
-origin and rejects the local registration switch. Public registration must
-first require and record current terms and content-rule acceptance on the
-server in [#39](https://github.com/Aledinn/Moodle-theme-shop/issues/39).
+origin and rejects the local registration switch. Registration requires current terms and content-rule acceptance on the server. Draft policy text and version are in `apps/web/src/Legal.tsx`; synchronize the version with `apps/backend/internal/accounts/agreements.go`. Archive previous wording, approve operator details and licence, and update the version for material changes.
 Public activation also needs the abuse protections in
 [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42).
 
@@ -47,7 +45,7 @@ minutes. Confirming identity rotates the current session credential.
 
 Self-service deletion requires an active account and recent verification.
 It deletes the account row (including nickname, role, status and optional
-email), all passkey and session records, and any pending challenges for that
+email), all agreement, passkey and session records, and any pending challenges for that
 account in one transaction. The nickname can be reused. An account marked
 banned cannot authenticate or self-delete through the panel. Operators
 handling deletion requests for banned accounts must follow the shop's operator

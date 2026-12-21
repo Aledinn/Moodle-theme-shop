@@ -1,3 +1,4 @@
+import { LegalLinks, legal } from "./Legal";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -5,6 +6,7 @@ type Passkey = { id: string; created: string };
 type Session = { id: string; created: string; expires: string; current: boolean };
 type Profile = {
   nickname: string;
+  agreementCurrent: boolean;
   recoveryEmail: string;
 
   passkeys: Passkey[];
@@ -13,6 +15,7 @@ type Profile = {
 type AccountState = {
   enabled: boolean;
   registration: boolean;
+  agreement: string;
   profile: Profile | null;
 };
 
@@ -37,10 +40,10 @@ function canUsePasskeys() {
     typeof credential.prototype.toJSON === "function";
 }
 
-async function ceremony(action: "register" | "login" | "add" | "verify", nickname?: string) {
+async function ceremony(action: "register" | "login" | "add" | "verify", nickname?: string, accepted = false) {
   if (!canUsePasskeys()) throw new Error("Open the shop in a secure context with a current passkey-capable browser.");
   const { publicKey } = await accountRequest<{ publicKey: unknown }>(
-    `${action}/begin`, "POST", nickname === undefined ? undefined : { nickname },
+    `${action}/begin`, "POST", nickname === undefined ? undefined : { nickname, ...(action === "register" ? { agreement: legal.version, accepted } : {}) },
   );
   let credential: Credential | null;
   try {
@@ -84,6 +87,7 @@ function NicknameField({ value = "" }: { value?: string }) {
 
 export function Account() {
   const [state, setState] = useState<AccountState>();
+  const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -106,11 +110,12 @@ export function Account() {
       await task();
       setState(await accountRequest<AccountState>("state"));
       setMessage(success);
+      setAccepted(false);
       setConfirmDelete(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The request failed.");
       const refreshed = await accountRequest<AccountState>("state").catch(() => null);
-      if (refreshed) setState(refreshed);
+      if (refreshed) { setState(refreshed); setAccepted(false); }
     } finally {
       setBusy(false);
     }
@@ -120,7 +125,7 @@ export function Account() {
     event.preventDefault();
     const nickname = String(new FormData(event.currentTarget).get("nickname"));
     const register = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "register";
-    void perform(() => ceremony(register ? "register" : "login", nickname), register ? "Account created." : "Signed in.");
+    void perform(() => ceremony(register ? "register" : "login", nickname, accepted), register ? "Account created." : "Signed in.");
   }
 
   function rename(event: FormEvent<HTMLFormElement>) {
@@ -140,6 +145,7 @@ export function Account() {
     <main className="theme-details account-page">
       <a href="/">Back to theme catalog</a>
       <h1>Account</h1>
+      <LegalLinks />
       <p role="status">{message || (busy ? "Working…" : !state && !error ? "Loading account…" : "")}</p>
       <p role="alert">{error}</p>
       {state && !state.enabled && <p>Accounts are currently unavailable.</p>}
@@ -149,12 +155,21 @@ export function Account() {
             <legend>Sign in with a passkey</legend>
             <NicknameField />
             <button type="submit" className="download-button">Sign in</button>
-            {state.registration && <button type="submit" value="register">Create account</button>}
+            {state.registration && <>
+              <LegalLinks />
+              <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> I accept the Terms of Use and Content Rules ({legal.version}).</label>
+              <p>Read the Privacy Notice above. Recovery email is optional and can be added separately after registration.</p>
+              <button type="submit" value="register" disabled={!accepted || state.agreement !== legal.version}>Create account</button>
+            </>}
           </fieldset>
         </form>
       )}
       {profile && (
         <>
+          {!profile.agreementCurrent && <section><h2>Updated agreements require your acceptance</h2><LegalLinks />
+            <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> I accept the current Terms of Use and Content Rules.</label>
+            <button disabled={busy || !accepted || state?.agreement !== legal.version} onClick={() => void perform(() => accountRequest("agreements", "POST", { agreement: legal.version, accepted }), "Agreements accepted.")}>Accept updated agreements</button>
+          </section>}
           <p>Signed in as <strong>{profile.nickname}</strong></p>
           <button type="button" disabled={busy} onClick={() => void perform(
             () => accountRequest("logout", "POST"), "Signed out.",
@@ -176,7 +191,7 @@ export function Account() {
                     defaultValue={profile.recoveryEmail} aria-describedby="recovery-help" />
                 </label>
                 <p id="recovery-help">The address is stored unverified. Email recovery is unavailable. Leave the field blank and save to remove the address.</p>
-                <button type="submit">Save recovery email</button>
+                <button type="submit">Save optional recovery email choice</button>
               </fieldset>
             </form>
           </section>

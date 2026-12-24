@@ -311,9 +311,11 @@ async function checkRecovery(browser) {
       if (item) {
         const response = await fetch(`${sink}/api/v1/message/${item.ID}`, { signal: AbortSignal.timeout(2000) });
         const message = await response.json();
-        const proof = new RegExp(`#${purpose}=([A-Za-z0-9_-]{43})`).exec(message.Text)?.[1];
-        assert.ok(proof, "mail contains a fragment token");
-        return { id: item.ID, proof, url: `${origin}/account#${purpose}=${proof}` };
+        const prefix = `${origin}/account#${purpose}=`;
+        const url = message.Text.split(/\r?\n/).find(line => line.startsWith(prefix));
+        const proof = url?.slice(prefix.length);
+        assert.ok(proof && /^[A-Za-z0-9_-]{43}$/.test(proof), "mail contains a link for the configured origin");
+        return { id: item.ID, proof, url };
       }
       await setTimeout(200);
     }
@@ -437,7 +439,7 @@ async function checkRecovery(browser) {
   await attempt(scanner, expired.proof, 401, { method: "email" });
   await request(scanner, "recover/email", 204, { data: { nickname: account } });
   const recovery = await mail(secondAddress, "email", [expired.id]);
-  assert.equal((await scanner.request.get(recovery.url)).status(), 200);
+  assert.equal((await scanner.request.get(recovery.url, { headers: { Accept: "text/html" } })).status(), 200);
   await scanner.goto(recovery.url);
   await scanner.getByText("Recover your account", { exact: true }).waitFor();
   await attempt(adversary, recovery.proof, 401, { nickname: otherAccount, method: "email" });

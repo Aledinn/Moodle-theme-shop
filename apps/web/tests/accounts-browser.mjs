@@ -467,6 +467,12 @@ async function checkRecovery(browser) {
   });
   assert.equal(limited.status(), 429);
   assert.ok(Number(limited.headers()["retry-after"]) > 0);
+  // Requests already rejected for one nickname must not deplete the
+  // shared ingress's allowance for a different nickname.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await request(scanner, "recover/email", 429, { data: { nickname: "RecoveryLimit" } });
+  }
+  await request(scanner, "recover/email", 204, { data: { nickname: "RecoveryUnrelated" } });
   const firstSet = await request(adversary, "recovery-codes", 200);
   const secondSet = await request(adversary, "recovery-codes", 200);
   await attempt(scanner, firstSet.codes[0], 401, { nickname: otherAccount });

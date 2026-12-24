@@ -99,9 +99,11 @@ and provider retention using the deployed configuration.
 ### Recovery abuse controls
 
 CockroachDB shares ten-minute rate-limit buckets across replicas. Email
-recovery requests allow 120 globally, 20 per connection peer and 3 per
-normalized nickname per window. Code and email proof attempts allow 600
-globally, 60 per peer and 10 per nickname. Replacement finish uses a separate global and peer limit. Recent-authenticated
+recovery requests allow 120 globally and 3 per normalized nickname per window.
+Code and email proof attempts allow 600 globally and 10 per nickname. Direct
+API deployments also limit requests to 20 email requests and 60 attempts per
+connection peer. Requests rejected by a narrower limit leave the other budgets
+uncharged. Replacement finish uses a separate global and peer limit. Recent-authenticated
 settings allow 10 code generations and 10 verification attempts per account.
 Verification delivery allows 3 per account and per normalized address per
 window. Revoking recovery methods remains available when the limits are reached. Limit failures return 429 and
@@ -111,10 +113,11 @@ are hashes and TTL cleanup bounds retention. Low-entropy hashes should still
 be treated as private data. Pending email and recovery tokens expire even
 before the TTL sweep runs. Database history may retain deleted rows until GC.
 
-A connection peer can be a shared proxy, so these limits can apply collectively
-to visitors behind it. The API ignores forwarding headers. Keep the global
-and account bounds when integrating [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42),
-which owns trusted proxy addresses, configurable gateway limits and shared
+The Compose and Kubernetes backends set `SHOP_RECOVERY_BEHIND_PROXY=true`.
+In those deployments, the backend sees the shared Nginx ingress as the
+connection peer and applies the global and nickname limits. The API ignores
+forwarding headers. [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42)
+owns trusted client addresses, configurable gateway limits and shared
 network policy. Recovery email requests return the same response for eligible,
 unknown, unverified and banned accounts. Account lookup and SMTP run after
 the public response path through the bounded queue.

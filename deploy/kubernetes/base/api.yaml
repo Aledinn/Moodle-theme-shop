@@ -30,6 +30,8 @@ spec:
           imagePullPolicy: Never
           ports:
             - {name: http, containerPort: 8080}
+          env:
+            - {name: SHOP_RECOVERY_BEHIND_PROXY, value: "true"}
           envFrom:
             - configMapRef: {name: api-config}
             - secretRef: {name: database-credentials}

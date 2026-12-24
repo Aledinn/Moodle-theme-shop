@@ -45,26 +45,36 @@ func countRecovery(ctx context.Context, db rateCounter, scope, key string, cap i
 	return missing(err, recoveryLimited)
 }
 
-func (s *Service) limitRecovery(w http.ResponseWriter, r *http.Request, scope string, subjects ...string) error {
-	// Use the connection peer. Forwarded addresses need the trusted-proxy
-	// policy tracked in #42. The first bucket bounds writes to scoped buckets.
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	keys := append([]string{"global", "peer:" + peer}, subjects...)
-	caps := []int{600, 60, 10}
+func (s *Service) limitRecovery(w http.ResponseWriter, r *http.Request, scope, nickname string) error {
+	globalLimit, peerLimit, nicknameLimit := 600, 60, 10
 	if scope == "mail" {
-		caps = []int{120, 20, 3}
+		globalLimit, peerLimit, nicknameLimit = 120, 20, 3
 	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	now := time.Now()
-	for i, key := range keys {
-		err := countRecovery(r.Context(), s.db, scope, key, caps[i], now)
-		if errors.Is(err, recoveryLimited) {
-			w.Header().Set("Retry-After", "600")
-		}
-		if err != nil {
-			return err
-		}
+
+	// Charge the global bucket first to bound scoped rows. Roll back earlier
+	// charges if any scope rejects the request.
+	err = countRecovery(ctx, tx, scope, "global", globalLimit, now)
+	if err == nil && !s.recoveryBehindProxy {
+		peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+		err = countRecovery(ctx, tx, scope, "peer:"+peer, peerLimit, now)
 	}
-	return nil
+	if err == nil && nickname != "" {
+		err = countRecovery(ctx, tx, scope, "nickname:"+nickname, nicknameLimit, now)
+	}
+	if errors.Is(err, recoveryLimited) {
+		w.Header().Set("Retry-After", "600")
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func countRecoverySetting(ctx context.Context, w http.ResponseWriter, tx *sql.Tx, scope, subject string, limit int) error {
@@ -197,7 +207,7 @@ func (s *Service) requestRecoveryEmail(w http.ResponseWriter, r *http.Request) (
 		return nil, badRequest
 	}
 	key := strings.ToLower(input.Nickname)
-	if err := s.limitRecovery(w, r, "mail", "nickname:"+key); err != nil {
+	if err := s.limitRecovery(w, r, "mail", key); err != nil {
 		return nil, err
 	}
 	if s.mail != nil {
@@ -236,7 +246,7 @@ func (s *Service) beginRecovery(w http.ResponseWriter, r *http.Request) (any, er
 		return nil, invalidRecovery
 	}
 	key := strings.ToLower(input.Nickname)
-	if err := s.limitRecovery(w, r, "attempt", "nickname:"+key); err != nil {
+	if err := s.limitRecovery(w, r, "attempt", key); err != nil {
 		return nil, err
 	}
 	ctx := r.Context()
@@ -289,7 +299,7 @@ func (s *Service) beginRecovery(w http.ResponseWriter, r *http.Request) (any, er
 }
 
 func (s *Service) finishRecovery(w http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.limitRecovery(w, r, "finish"); err != nil {
+	if err := s.limitRecovery(w, r, "finish", ""); err != nil {
 		return nil, err
 	}
 	hash := s.cookieHash(r, "recover")

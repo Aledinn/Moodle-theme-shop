@@ -1,6 +1,7 @@
-ALTER TABLE shop_accounts ADD COLUMN IF NOT EXISTS recovery_email_verified BOOL NOT NULL DEFAULT false;
--- Addresses collected before verification was available must be opted in again.
-UPDATE shop_accounts SET recovery_email = NULL WHERE NOT recovery_email_verified AND recovery_email IS NOT NULL;
+-- Keep verified addresses separate from the legacy unverified field. An
+-- older replica may still write the legacy field during a rollout.
+ALTER TABLE shop_accounts ADD COLUMN IF NOT EXISTS verified_recovery_email TEXT;
+UPDATE shop_accounts SET recovery_email = NULL WHERE recovery_email IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS shop_recovery_codes (
     account_id TEXT NOT NULL REFERENCES shop_accounts(id) ON DELETE CASCADE,

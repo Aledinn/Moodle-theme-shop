@@ -36,7 +36,9 @@ from account settings and activate the address by opening the verification
 link, signing in to the requesting account and confirming with recent passkey
 verification. The old verified address stays active until its replacement
 is verified. Unverified addresses collected before email verification was
-available are cleared by migration 004. Removal clears both verified and
+available are cleared by migration 004. Older replicas can only write the
+legacy field during rollout, and those values are never used for recovery.
+Removal clears both verified and
 pending addresses and invalidates outstanding email and enrollment tokens.
 Only the signed-in account can see its verified address.
 
@@ -99,9 +101,10 @@ and provider retention using the deployed configuration.
 CockroachDB shares ten-minute rate-limit buckets across replicas. Email
 recovery requests allow 120 globally, 20 per connection peer and 3 per
 normalized nickname per window. Code and email proof attempts allow 600
-globally, 60 per peer and 10 per nickname. Separate limits apply to replacement
-finish and recovery settings. Verification delivery also allows 3 per account
-and per normalized address per window. Limit failures return 429 and
+globally, 60 per peer and 10 per nickname. Replacement finish uses a separate global and peer limit. Recent-authenticated
+settings allow 10 code generations and 10 verification attempts per account.
+Verification delivery allows 3 per account and per normalized address per
+window. Revoking recovery methods remains available when the limits are reached. Limit failures return 429 and
 Retry-After. A database outage fails recovery closed. Counters expire at the
 window boundary and the database sweeps expired rows hourly. Scoped subjects
 are hashes and TTL cleanup bounds retention. Low-entropy hashes should still

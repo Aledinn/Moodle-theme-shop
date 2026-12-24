@@ -82,7 +82,7 @@ func (s *Service) CheckReady(ctx context.Context) error {
 	if s.web == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.recovery_email, a.recovery_email_verified, rc.token_hash, rt.ceremony, rl.hits,
+	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.recovery_email, a.verified_recovery_email, rc.token_hash, rt.ceremony, rl.hits,
 		p.credential, s.token_hash, s.expires_at, c.ceremony, c.agreement_version, g.version
 		FROM shop_accounts a
 		LEFT JOIN shop_passkeys p ON p.account_id=a.id

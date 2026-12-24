@@ -86,7 +86,7 @@ func (s *Service) authenticated(r *http.Request, tx *sql.Tx, lock bool) (user, s
 	if hash == nil {
 		return u, current, unauthorized
 	}
-	query := `SELECT a.id, a.nickname, a.role, CASE WHEN a.recovery_email_verified THEN coalesce(a.recovery_email,'') ELSE '' END, s.id,
+	query := `SELECT a.id, a.nickname, a.role, coalesce(a.verified_recovery_email,''), s.id,
 		s.verified_at > now() - $2::INTERVAL
 		FROM shop_accounts a JOIN shop_sessions s ON a.id=s.account_id
 		WHERE s.token_hash=$1 AND s.expires_at > now() AND a.status='active'

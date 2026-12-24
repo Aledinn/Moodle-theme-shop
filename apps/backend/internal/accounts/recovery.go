@@ -67,10 +67,15 @@ func (s *Service) limitRecovery(w http.ResponseWriter, r *http.Request, scope st
 	return nil
 }
 
-func (s *Service) changeRecoveryCodes(w http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.limitRecovery(w, r, "settings"); err != nil {
-		return nil, err
+func countRecoverySetting(ctx context.Context, w http.ResponseWriter, tx *sql.Tx, scope, subject string, limit int) error {
+	err := countRecovery(ctx, tx, scope, subject, limit, time.Now())
+	if errors.Is(err, recoveryLimited) {
+		w.Header().Set("Retry-After", "600")
 	}
+	return err
+}
+
+func (s *Service) changeRecoveryCodes(w http.ResponseWriter, r *http.Request) (any, error) {
 	var codes []string
 	_, err := s.mutate(r, true, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM shop_recovery_codes WHERE account_id=$1`, u.id); err != nil {
@@ -81,6 +86,9 @@ func (s *Service) changeRecoveryCodes(w http.ResponseWriter, r *http.Request) (a
 		}
 		if r.Method == http.MethodDelete {
 			return nil
+		}
+		if err := countRecoverySetting(ctx, w, tx, "code-generation", u.id, 10); err != nil {
+			return err
 		}
 		for range codeCount {
 			code := randomID(24)
@@ -117,24 +125,17 @@ func (s *Service) changeEmail(w http.ResponseWriter, r *http.Request) (any, erro
 			return nil, failure{503, "Recovery email delivery is unavailable."}
 		}
 	}
-	if err := s.limitRecovery(w, r, "settings"); err != nil {
-		return nil, err
-	}
 	proof := randomID(32)
 	_, err := s.mutate(r, true, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM shop_recovery_tokens WHERE account_id=$1 AND ($2='' OR purpose='verify')`, u.id, email); err != nil {
 			return err
 		}
 		if email == "" {
-			_, err := tx.ExecContext(ctx, `UPDATE shop_accounts SET recovery_email=NULL, recovery_email_verified=false WHERE id=$1`, u.id)
+			_, err := tx.ExecContext(ctx, `UPDATE shop_accounts SET recovery_email=NULL, verified_recovery_email=NULL WHERE id=$1`, u.id)
 			return err
 		}
-		now := time.Now()
 		for _, subject := range []string{"account:" + u.id, "address:" + strings.ToLower(email)} {
-			if err := countRecovery(ctx, tx, "verification-mail", subject, 3, now); err != nil {
-				if errors.Is(err, recoveryLimited) {
-					w.Header().Set("Retry-After", "600")
-				}
+			if err := countRecoverySetting(ctx, w, tx, "verification-mail", subject, 3); err != nil {
 				return err
 			}
 		}
@@ -159,23 +160,31 @@ func (s *Service) verifyEmail(w http.ResponseWriter, r *http.Request) (any, erro
 	if err := readJSON(r, &input); err != nil {
 		return nil, err
 	}
-	if err := s.limitRecovery(w, r, "attempt"); err != nil {
-		return nil, err
-	}
+	var rejected bool
 	_, err := s.mutate(r, true, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
+		if err := countRecoverySetting(ctx, w, tx, "verification-attempt", u.id, 10); err != nil {
+			return err
+		}
 		var email string
 		err := tx.QueryRowContext(ctx, `DELETE FROM shop_recovery_tokens
 			WHERE account_id=$1 AND token_hash=$2 AND purpose='verify' AND expires_at>now() RETURNING address`,
 			u.id, tokenHash(input.Proof)).Scan(&email)
+		if errors.Is(err, sql.ErrNoRows) {
+			rejected = true
+			return nil
+		}
 		if err != nil {
-			return missing(err, invalidRecovery)
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM shop_recovery_tokens WHERE account_id=$1`, u.id); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE shop_accounts SET recovery_email=$1,recovery_email_verified=true WHERE id=$2`, email, u.id)
+		_, err = tx.ExecContext(ctx, `UPDATE shop_accounts SET recovery_email=NULL,verified_recovery_email=$1 WHERE id=$2`, email, u.id)
 		return err
 	})
+	if err == nil && rejected {
+		return nil, invalidRecovery
+	}
 	return nil, err
 }
 
@@ -207,8 +216,8 @@ func (s *Service) issueEmailRecovery(ctx context.Context, nickname string) (mail
 	defer tx.Rollback()
 	var id string
 	job := mailJob{purpose: "email", proof: randomID(32)}
-	err = tx.QueryRowContext(ctx, `SELECT id,recovery_email FROM shop_accounts WHERE nickname_key=$1
-		AND status='active' AND recovery_email_verified AND recovery_email IS NOT NULL FOR UPDATE`, nickname).Scan(&id, &job.address)
+	err = tx.QueryRowContext(ctx, `SELECT id,verified_recovery_email FROM shop_accounts WHERE nickname_key=$1
+		AND status='active' AND verified_recovery_email IS NOT NULL FOR UPDATE`, nickname).Scan(&id, &job.address)
 	if err != nil {
 		return mailJob{}, missing(err, nil)
 	}

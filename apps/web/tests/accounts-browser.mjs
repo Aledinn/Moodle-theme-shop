@@ -426,6 +426,8 @@ async function checkRecovery(browser) {
   const verificationStatuses = verifications.map(response => response.status());
   assert.equal(verificationStatuses.filter(status => status === 204).length, 1);
   assert.ok(verificationStatuses.some(status => [401, 409].includes(status)));
+  // An old replica can still write an unverified legacy address during rollout.
+  sql(`UPDATE shop_accounts SET recovery_email='legacy-write@example.test' WHERE nickname='${account}'`);
   assert.equal((await state(winningPage)).profile.recoveryEmail, secondAddress);
   await request(scanner, "recover/email", 204, { data: { nickname: "RecoveryMissing" } });
   await request(scanner, "recover/email", 204, { data: { nickname: otherAccount } });
@@ -452,6 +454,8 @@ async function checkRecovery(browser) {
   await fresh.getByRole("button", { name: "Remove recovery email" }).click();
   await fresh.getByText(/Recovery email removed/).waitFor();
   assert.equal((await state(fresh)).profile.recoveryEmail, "");
+  assert.match(sql(`SELECT count(*) FROM shop_accounts WHERE nickname='${account}'
+    AND recovery_email IS NULL AND verified_recovery_email IS NULL`), /\b1$/);
   await attempt(scanner, removed.proof, 401, { method: "email" });
   for (let attempt = 0; attempt < 3; attempt++) {
     await request(scanner, "recover/email", 204, { data: { nickname: "RecoveryLimit" } });

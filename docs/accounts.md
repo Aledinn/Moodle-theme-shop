@@ -103,7 +103,7 @@ recovery requests allow 120 globally and 3 per normalized nickname per window.
 Code and email proof attempts allow 600 globally and 10 per nickname. Direct
 API deployments also limit requests to 20 email requests and 60 attempts per
 connection peer. Requests rejected by a narrower limit leave the other budgets
-uncharged. Replacement finish uses a separate global and peer limit. Recent-authenticated
+uncharged. Replacement finish allows 10 validated enrollment-cookie attempts per account. Recent-authenticated
 settings allow 10 code generations and 10 verification attempts per account.
 Verification delivery allows 3 per account and per normalized address per
 window. Revoking recovery methods remains available when the limits are reached. Limit failures return 429 and
@@ -114,11 +114,16 @@ be treated as private data. Pending email and recovery tokens expire even
 before the TTL sweep runs. Database history may retain deleted rows until GC.
 
 The Compose and Kubernetes backends set `SHOP_RECOVERY_BEHIND_PROXY=true`.
-In those deployments, the backend sees the shared Nginx ingress as the
-connection peer and applies the global and nickname limits. The API ignores
-forwarding headers. [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42)
-owns trusted client addresses, configurable gateway limits and shared
-network policy. Recovery email requests return the same response for eligible,
+The backend applies global and nickname limits through the shared proxy.
+Production Nginx separately limits the actual connection peer to two recovery
+email requests per minute with a burst of three, and six proof requests per
+minute with a burst of twelve. Its capped memory zones exclude unrelated
+requests. The production Service uses local external traffic policy to
+preserve client addresses where supported by the load balancer. Verify the
+source addresses at the deployed ingress before enabling public account
+recovery. Nginx and the backend ignore forwarded addresses.
+[#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42) owns trusted
+proxy forwarding and shared network policy. Recovery email requests return the same response for eligible,
 unknown, unverified and banned accounts. Account lookup and SMTP run after
 the public response path through the bounded queue.
 

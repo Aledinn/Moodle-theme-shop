@@ -73,6 +73,7 @@ metadata:
   name: web
 spec:
   type: LoadBalancer
+  externalTrafficPolicy: Local
   allocateLoadBalancerNodePorts: false
   ports:
     - $patch: replace

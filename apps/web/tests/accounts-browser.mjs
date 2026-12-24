@@ -434,6 +434,10 @@ async function checkRecovery(browser) {
   await request(scanner, "recover/email", 204, { data: { nickname: "RecoveryMissing" } });
   await request(scanner, "recover/email", 204, { data: { nickname: otherAccount } });
   await request(scanner, "recover/email", 204, { data: { nickname: account } });
+  // Cookie-less finish requests have no enrollment and cannot debit a
+  // shared finish bucket or affect an unrelated recovery.
+  await request(scanner, "recover/finish", 401, { data: {} });
+  assert.match(sql("SELECT count(*) FROM shop_recovery_limits WHERE scope='finish'"), /\b0$/);
   const expired = await mail(secondAddress, "email");
   sql(`UPDATE shop_recovery_tokens SET expires_at=now()-INTERVAL '1 second' WHERE ${ownerRow} AND purpose='email'`);
   await attempt(scanner, expired.proof, 401, { method: "email" });

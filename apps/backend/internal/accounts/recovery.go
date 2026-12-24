@@ -299,9 +299,6 @@ func (s *Service) beginRecovery(w http.ResponseWriter, r *http.Request) (any, er
 }
 
 func (s *Service) finishRecovery(w http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.limitRecovery(w, r, "finish", ""); err != nil {
-		return nil, err
-	}
 	hash := s.cookieHash(r, "recover")
 	if hash == nil {
 		return nil, invalidRecovery
@@ -323,6 +320,9 @@ func (s *Service) finishRecovery(w http.ResponseWriter, r *http.Request) (any, e
 	if err != nil {
 		return nil, missing(err, invalidRecovery)
 	}
+	if err := countRecoverySetting(ctx, w, tx, "enrollment-finish", u.id, 10); err != nil {
+		return nil, err
+	}
 	var saved []byte
 	err = tx.QueryRowContext(ctx, `DELETE FROM shop_recovery_tokens WHERE token_hash=$1 AND account_id=$2
 		AND purpose='enroll' AND expires_at>now() RETURNING ceremony`, hash, u.id).Scan(&saved)
@@ -338,6 +338,14 @@ func (s *Service) finishRecovery(w http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	if err := s.saveRegistration(ctx, tx, u, data, raw, false); err != nil {
+		if errors.Is(err, invalidPasskey) {
+			// A rejected authenticator response spends the browser challenge,
+			// as in the other WebAuthn ceremonies.
+			if commitErr := tx.Commit(); commitErr != nil {
+				return nil, commitErr
+			}
+			s.setCookie(w, "recover", "", 0)
+		}
 		return nil, err
 	}
 	for _, key := range old {

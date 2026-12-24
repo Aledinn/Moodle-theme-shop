@@ -60,6 +60,7 @@ spec:
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef: {name: api-config}
+            - secretRef: {name: shop-recovery-smtp, optional: true}
           volumeMounts:
             - {name: app-tls, mountPath: /var/run/shop-db, readOnly: true}
       volumes:
@@ -72,6 +73,7 @@ metadata:
   name: web
 spec:
   type: LoadBalancer
+  externalTrafficPolicy: Local
   allocateLoadBalancerNodePorts: false
   ports:
     - $patch: replace

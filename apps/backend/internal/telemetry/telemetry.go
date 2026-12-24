@@ -67,7 +67,9 @@ func (t *Telemetry) CheckReady(check func(context.Context) error) func(context.C
 // ServeMux wildcard matches and unknown paths (the legacy root is a catch-all).
 func Route(path string) string {
 	switch path {
-	case "/", "/health", "/ready", "/themes", "/api/themes":
+	case "/", "/health", "/ready", "/themes", "/api/themes",
+		"/api/account/recover/email", "/api/account/recover/begin", "/api/account/recover/finish",
+		"/api/account/recovery-email", "/api/account/recovery-email/verify", "/api/account/recovery-codes":
 		return path
 	}
 	if strings.HasPrefix(path, "/api/themes/") {

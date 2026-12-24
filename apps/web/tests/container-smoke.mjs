@@ -13,7 +13,12 @@ let accountOrigin = "";
 function compose(command, { input, capture = false } = {}) {
   return execFileSync("docker", [...args, ...command], {
     cwd: root,
-    env: { ...process.env, WEB_PORT: "0", SHOP_PUBLIC_ORIGIN: accountOrigin, SHOP_LOCAL_REGISTRATION: String(!!accountOrigin) },
+    env: {
+      ...process.env, WEB_PORT: "0", SHOP_PUBLIC_ORIGIN: accountOrigin,
+      SHOP_LOCAL_REGISTRATION: String(!!accountOrigin),
+      SHOP_RECOVERY_SMTP_ADDR: accountOrigin ? "mailpit:1025" : "",
+      SHOP_RECOVERY_SMTP_FROM: accountOrigin ? "shop@example.test" : "",
+    },
     input,
     encoding: "utf8",
     stdio: capture ? ["pipe", "pipe", "inherit"] : ["pipe", "inherit", "inherit"],
@@ -140,6 +145,8 @@ try {
   await page.getByRole('heading', { name: fixture.name, exact: true }).waitFor();
   // Enable local-only registration on this same disposable stack.
   accountOrigin = `http://localhost:${port}`;
+  compose(["up", "-d", "mailpit"]);
+  const mailPort = compose(["port", "mailpit", "8025"], { capture: true }).trim().split(":").at(-1);
   compose(["up", "-d", "--no-deps", "--force-recreate", "backend"]);
   let accountReady = false;
   for (let attempt = 0; attempt < 30; attempt++) {
@@ -153,7 +160,7 @@ try {
   assert.ok(accountReady, "local account registration is ready");
   execFileSync(process.execPath, [fileURLToPath(new URL("accounts-browser.mjs", import.meta.url))], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),
-    env: { ...process.env, WEB_URL: accountOrigin, COMPOSE_PROJECT_NAME: project },
+    env: { ...process.env, WEB_URL: accountOrigin, COMPOSE_PROJECT_NAME: project, SHOP_MAIL_URL: `http://127.0.0.1:${mailPort}` },
     stdio: "inherit",
     timeout: 120_000,
   });
@@ -174,5 +181,5 @@ try {
 } finally {
   await browser?.close();
   // Only this invocation's randomly named project and volume are removed.
-  compose(["down", "--volumes"]);
+  compose(["--profile", "recovery-mail", "down", "--volumes"]);
 }

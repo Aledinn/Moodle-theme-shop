@@ -19,12 +19,14 @@ const sessionLifetime = 30 * 24 * time.Hour
 const recentWindow = 5 * time.Minute
 
 type Service struct {
-	db           *sql.DB
-	web          *webauthn.WebAuthn
-	origin       string
-	secure       bool
-	registration bool
-	production   bool
+	db                  *sql.DB
+	mail                *recoveryMailer
+	web                 *webauthn.WebAuthn
+	origin              string
+	secure              bool
+	registration        bool
+	production          bool
+	recoveryBehindProxy bool
 }
 
 // An empty origin disables account flows while allowing the catalog to run.
@@ -77,16 +79,25 @@ func New(db *sql.DB, origin string, production, localRegistration bool) (*Servic
 	return s, err
 }
 
+// UseRecoveryProxyMode tells the recovery limiter that the connection peer is
+// the shared ingress. The backend still applies shared and nickname limits.
+func (s *Service) UseRecoveryProxyMode(enabled bool) {
+	s.recoveryBehindProxy = enabled
+}
+
 func (s *Service) CheckReady(ctx context.Context) error {
 	if s.web == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.recovery_email,
+	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.recovery_email, a.verified_recovery_email, rc.token_hash, rt.ceremony, rl.hits,
 		p.credential, s.token_hash, s.expires_at, c.ceremony, c.agreement_version, g.version
 		FROM shop_accounts a
 		LEFT JOIN shop_passkeys p ON p.account_id=a.id
 		LEFT JOIN shop_sessions s ON s.account_id=a.id
 		LEFT JOIN shop_challenges c ON c.account_id=a.id
- LEFT JOIN shop_agreements g ON g.account_id=a.id LIMIT 0`)
+        LEFT JOIN shop_agreements g ON g.account_id=a.id
+        LEFT JOIN shop_recovery_codes rc ON rc.account_id=a.id
+        LEFT JOIN shop_recovery_tokens rt ON rt.account_id=a.id
+        LEFT JOIN shop_recovery_limits rl ON false LIMIT 0`)
 	return err
 }

@@ -24,11 +24,108 @@ origin and rejects the local registration switch. Registration requires current 
 Public activation also needs the abuse protections in
 [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42).
 
-The recovery email setting is optional and unverified. Saving an address
-collects it for potential recovery and removal clears it. The shop sends no
-mail, treats the address as unusable for authentication, and always requires
-at least one passkey. Verification, email delivery and offline recovery codes
-belong to [#40](https://github.com/Aledinn/Moodle-theme-shop/issues/40).
+## Account recovery
+
+Generate offline codes from Account recovery after a recent passkey check.
+The browser displays ten codes once. Store them offline. Each code has 192 bits
+of randomness, is stored as a hash, and can begin recovery once. Replacing or
+revoking the set invalidates unused codes and pending replacement enrollment.
+
+Email recovery is optional. When SMTP is configured, request verification
+from account settings and activate the address by opening the verification
+link, signing in to the requesting account and confirming with recent passkey
+verification. The old verified address stays active until its replacement
+is verified. Unverified addresses collected before email verification was
+available are cleared by migration 004. Older replicas can only write the
+legacy field during rollout, and those values are never used for recovery.
+Removal clears both verified and
+pending addresses and invalidates outstanding email and enrollment tokens.
+Only the signed-in account can see its verified address.
+
+Choose Recover account and enter the nickname and an offline code, or request
+an email and open the recovery link. Email links expire in 20 minutes. Their
+proof is in the fragment, and opening a link only displays the form. A
+successful request to begin enrollment spends the code or link, even if the
+browser cancels the device prompt. Restart with another code or email if that
+happens. Replacement enrollment expires after three minutes and requires
+WebAuthn user verification at the configured origin. On success the shop
+revokes all earlier passkeys, sessions, challenges, offline codes and pending
+recovery tokens in the same transaction. The new session retains the account's
+role and agreements. Banned accounts cannot complete recovery. If every
+passkey and recovery method is lost, the shop has no identity override.
+
+### Local email delivery
+
+On the isolated Compose stack, set these values in addition to the account
+settings above. The sink UI uses a dynamically allocated loopback port.
+
+```powershell
+$env:SHOP_RECOVERY_SMTP_ADDR = 'mailpit:1025'
+$env:SHOP_RECOVERY_SMTP_FROM = 'shop@example.test'
+docker compose -f compose.local.yml -p shop-accounts-dev --profile recovery-mail up --build --wait
+docker compose -f compose.local.yml -p shop-accounts-dev port mailpit 8025
+```
+
+The existing container smoke job runs the account browser checks against
+Chromium virtual authenticators and Mailpit. The local sink accepts test mail
+only, and its messages contain recovery proofs. Use disposable accounts and
+remove the isolated stack when finished.
+
+### Production email delivery
+
+Set the optional `shop-recovery-smtp` Secret keys
+`SHOP_RECOVERY_SMTP_ADDR`, `SHOP_RECOVERY_SMTP_FROM`,
+`SHOP_RECOVERY_SMTP_USERNAME`, and `SHOP_RECOVERY_SMTP_PASSWORD`.
+Use the provider's implicit TLS SMTP endpoint (usually port 465) and an
+authorized sender mailbox. Keep the Secret in the operator's secret store.
+Authorize the sending domain with the provider and configure SPF, DKIM and
+DMARC using the provider's documented DNS records. Avoid URL rewriting or
+click tracking on these transactional messages, and configure the provider's
+message and log retention before enabling it. Set the exact HTTPS
+`SHOP_PUBLIC_ORIGIN`; message links use that origin.
+
+The production overlay denies arbitrary outbound connections. Add an
+operator-managed egress rule for the SMTP relay or provider and the configured
+port before enabling SMTP. Recreate backend pods after changing the Secret.
+The queue is bounded and in memory. An unavailable relay, full queue or
+restart can drop a request. Retries require a new request and are subject to
+the recovery limits. Delivery failures emit aggregate log messages without
+addresses, SMTP responses or proofs.
+
+Needs human check before enabling real delivery. Verify sending-domain
+authentication, delivery to an operator-controlled mailbox, link handling
+and provider retention using the deployed configuration.
+
+### Recovery abuse controls
+
+CockroachDB shares ten-minute rate-limit buckets across replicas. Email
+recovery requests allow 120 globally and 3 per normalized nickname per window.
+Code and email proof attempts allow 600 globally and 10 per nickname. Direct
+API deployments also limit requests to 20 email requests and 60 attempts per
+connection peer. Requests rejected by a narrower limit leave the other budgets
+uncharged. Replacement finish allows 10 validated enrollment-cookie attempts per account. Recent-authenticated
+settings allow 10 code generations and 10 verification attempts per account.
+Verification delivery allows 3 per account and per normalized address per
+window. Revoking recovery methods remains available when the limits are reached. Limit failures return 429 and
+Retry-After. A database outage fails recovery closed. Counters expire at the
+window boundary and the database sweeps expired rows hourly. Scoped subjects
+are hashes and TTL cleanup bounds retention. Low-entropy hashes should still
+be treated as private data. Pending email and recovery tokens expire even
+before the TTL sweep runs. Database history may retain deleted rows until GC.
+
+The Compose and Kubernetes backends set `SHOP_RECOVERY_BEHIND_PROXY=true`.
+The backend applies global and nickname limits through the shared proxy.
+Production Nginx separately limits the actual connection peer to two recovery
+email requests per minute with a burst of three, and six proof requests per
+minute with a burst of twelve. Its capped memory zones exclude unrelated
+requests. The production Service uses local external traffic policy to
+preserve client addresses where supported by the load balancer. Verify the
+source addresses at the deployed ingress before enabling public account
+recovery. Nginx and the backend ignore forwarded addresses.
+[#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42) owns trusted
+proxy forwarding and shared network policy. Recovery email requests return the same response for eligible,
+unknown, unverified and banned accounts. Account lookup and SMTP run after
+the public response path through the bounded queue.
 
 ## Security and deletion
 
@@ -45,8 +142,8 @@ minutes. Confirming identity rotates the current session credential.
 
 Self-service deletion requires an active account and recent verification.
 It deletes the account row (including nickname, role, status and optional
-email), all agreement, passkey and session records, and any pending challenges for that
-account in one transaction. The nickname can be reused. An account marked
+email), all agreement, passkey, recovery credential and session records, and
+any pending challenges for that account in one transaction. The nickname can be reused. An account marked
 banned cannot authenticate or self-delete through the panel. Operators
 handling deletion requests for banned accounts must follow the shop's operator
 process when it is defined in #39 and #41.

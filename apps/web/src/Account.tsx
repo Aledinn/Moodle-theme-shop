@@ -281,7 +281,7 @@ export function Account() {
             }, "New recovery codes generated.")}>
               {profile.recoveryCodes ? "Replace offline recovery codes" : "Generate offline recovery codes"}
             </button>
-            <button type="button" disabled={busy || profile.recoveryCodes === 0} onClick={() => void perform(async () => {
+            <button type="button" disabled={busy} onClick={() => void perform(async () => {
               await accountRequest("recovery-codes", "DELETE");
               clearCodes();
             }, "Offline recovery codes revoked.")}>Revoke offline recovery codes</button>

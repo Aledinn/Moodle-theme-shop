@@ -18,7 +18,16 @@ function compose(args) {
   });
 }
 function sql(statement) {
-  return compose(["exec", "-T", "db", "cockroach", "sql", "--insecure", "--database=mydb", "--format=tsv", "--execute", statement]).trim();
+  const args = ["exec", "-T", "db", "cockroach", "sql", "--insecure", "--database=mydb", "--format=tsv", "--execute", statement];
+  try {
+    return compose(args).trim();
+  } catch (error) {
+    // Docker Desktop can briefly move its clock backward. Retry only
+    // idempotent fixture SQL after this specific local clock error.
+    if (process.platform !== "win32" || !String(error.stderr).includes("remote wall time is too far ahead")) throw error;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    return compose(args).trim();
+  }
 }
 
 async function request(page, path, status, { method = "POST", data, headers = {} } = {}) {
@@ -455,11 +464,16 @@ async function checkRecovery(browser) {
   const firstSet = await request(adversary, "recovery-codes", 200);
   const secondSet = await request(adversary, "recovery-codes", 200);
   await attempt(scanner, firstSet.codes[0], 401, { nickname: otherAccount });
+  // Model a nearly exhausted generation without spending the attempt budget.
+  sql(`DELETE FROM shop_recovery_codes WHERE account_id=(SELECT id FROM shop_accounts WHERE nickname='${otherAccount}')
+    AND token_hash != decode(sha256('${secondSet.codes[0]}'), 'hex')`);
   const revokedEnrollment = await attempt(scanner, secondSet.codes[0], 200, { nickname: otherAccount });
   await client(scanner);
   const pendingRevocation = await credential(scanner, revokedEnrollment, true);
-  await request(adversary, "recovery-codes", 204, { method: "DELETE" });
-  await attempt(scanner, secondSet.codes[1], 401, { nickname: otherAccount });
+  await adversary.reload();
+  await adversary.getByText("0 unused offline codes").waitFor();
+  await adversary.getByRole("button", { name: "Revoke offline recovery codes" }).click();
+  await adversary.getByText("Offline recovery codes revoked.").waitFor();
   await request(scanner, "recover/finish", 401, { data: pendingRevocation });
   sql(`UPDATE shop_sessions SET verified_at=now()-INTERVAL '6 minutes'
     WHERE account_id=(SELECT id FROM shop_accounts WHERE nickname='${otherAccount}')`);

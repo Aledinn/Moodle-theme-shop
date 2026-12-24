@@ -409,3 +409,7 @@
 .account-page #account-delete ~ label {
   display: block;
 }
+
+.account-recovery-codes {
+  overflow-wrap: anywhere;
+}

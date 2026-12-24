@@ -7,3 +7,4 @@ configMapGenerator:
       - 001.sql
       - 002-accounts.sql
       - 003-agreements.sql
+      - 004-recovery.sql

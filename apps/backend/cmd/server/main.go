@@ -46,6 +46,11 @@ func run() error {
 		db.Close()
 		return err
 	}
+	if err := accountService.ConfigureRecoveryMail(signals, os.Getenv("SHOP_RECOVERY_SMTP_ADDR"),
+		os.Getenv("SHOP_RECOVERY_SMTP_FROM"), os.Getenv("SHOP_RECOVERY_SMTP_USERNAME"), os.Getenv("SHOP_RECOVERY_SMTP_PASSWORD")); err != nil {
+		db.Close()
+		return err
+	}
 	router := accountService.Handler(themes.NewRouter(store))
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))

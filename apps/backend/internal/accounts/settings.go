@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/mail"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -52,6 +50,7 @@ type profile struct {
 	AgreementCurrent bool          `json:"agreementCurrent"`
 	Nickname         string        `json:"nickname"`
 	Role             string        `json:"role"`
+	RecoveryCodes    int           `json:"recoveryCodes"`
 	Email            string        `json:"recoveryEmail"`
 	Passkeys         []passkeyView `json:"passkeys"`
 	Sessions         []sessionView `json:"sessions"`
@@ -87,7 +86,7 @@ func (s *Service) authenticated(r *http.Request, tx *sql.Tx, lock bool) (user, s
 	if hash == nil {
 		return u, current, unauthorized
 	}
-	query := `SELECT a.id, a.nickname, a.role, coalesce(a.recovery_email,''), s.id,
+	query := `SELECT a.id, a.nickname, a.role, CASE WHEN a.recovery_email_verified THEN coalesce(a.recovery_email,'') ELSE '' END, s.id,
 		s.verified_at > now() - $2::INTERVAL
 		FROM shop_accounts a JOIN shop_sessions s ON a.id=s.account_id
 		WHERE s.token_hash=$1 AND s.expires_at > now() AND a.status='active'
@@ -102,11 +101,12 @@ func (s *Service) authenticated(r *http.Request, tx *sql.Tx, lock bool) (user, s
 
 func (s *Service) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	result := struct {
-		Enabled      bool     `json:"enabled"`
-		Registration bool     `json:"registration"`
-		Profile      *profile `json:"profile"`
-		Agreement    string   `json:"agreement"`
-	}{Enabled: s.web != nil, Registration: s.registration, Agreement: agreementVersion}
+		Enabled       bool     `json:"enabled"`
+		Registration  bool     `json:"registration"`
+		RecoveryEmail bool     `json:"recoveryEmailAvailable"`
+		Profile       *profile `json:"profile"`
+		Agreement     string   `json:"agreement"`
+	}{Enabled: s.web != nil, Registration: s.registration, RecoveryEmail: s.mail != nil, Agreement: agreementVersion}
 	if !result.Enabled || s.cookieHash(r, "session") == nil {
 		return result, nil
 	}
@@ -128,7 +128,8 @@ func (s *Service) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		Nickname: u.nickname, Role: u.role, Email: u.email,
 		Passkeys: []passkeyView{}, Sessions: []sessionView{},
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_agreements WHERE account_id=$1 AND version=$2)`, u.id, agreementVersion).Scan(&p.AgreementCurrent); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_agreements WHERE account_id=$1 AND version=$2),
+		(SELECT count(*) FROM shop_recovery_codes WHERE account_id=$1)`, u.id, agreementVersion).Scan(&p.AgreementCurrent, &p.RecoveryCodes); err != nil {
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, created_at FROM shop_passkeys WHERE account_id=$1 ORDER BY created_at,id`, u.id)
@@ -205,30 +206,6 @@ func (s *Service) changeNickname(_ http.ResponseWriter, r *http.Request) (any, e
 	_, err := s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
 		_, err := tx.ExecContext(ctx, `UPDATE shop_accounts SET nickname=$1 WHERE id=$2`, input.Nickname, u.id)
 		return unique(err, "shop_accounts_nickname_key_key", nicknameTaken)
-	})
-	return nil, err
-}
-
-func (s *Service) changeEmail(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var input struct {
-		Email *string `json:"email"`
-	}
-	if err := readJSON(r, &input); err != nil {
-		return nil, err
-	}
-	if input.Email == nil {
-		return nil, badRequest
-	}
-	email := strings.TrimSpace(*input.Email)
-	if email != "" {
-		address, err := mail.ParseAddress(email)
-		if len(email) > 254 || err != nil || address.Address != email || !strings.Contains(email, "@") {
-			return nil, failure{400, "Enter a valid email address."}
-		}
-	}
-	_, err := s.mutate(r, true, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
-		_, err := tx.ExecContext(ctx, `UPDATE shop_accounts SET recovery_email=nullif($1,'') WHERE id=$2`, email, u.id)
-		return err
 	})
 	return nil, err
 }

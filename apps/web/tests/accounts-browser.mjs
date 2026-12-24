@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { setTimeout } from "node:timers/promises";
 import { chromium } from "playwright";
 
 const project = process.env.COMPOSE_PROJECT_NAME;
 const origin = process.env.WEB_URL;
-if (!project || !/^moodle-shop-check-[a-z0-9]+$|^shop-issue38$/.test(project) ||
+if (!project || !/^(?:moodle-shop-check-[a-z0-9]+|shop-issue[0-9]+)$/.test(project) ||
     !/^http:\/\/localhost:\d+$/.test(origin ?? "")) {
   throw new Error("Run the account check against the isolated local container smoke stack.");
 }
@@ -143,11 +144,6 @@ try {
   await alice.getByRole("button", { name: "Save nickname" }).click();
   await alice.getByText("Nickname saved.").waitFor();
   assert.equal((await state(alice)).profile.nickname, "BrowserAlice2");
-  await alice.getByLabel("Email (optional)", { exact: true }).fill("alice@example.test");
-  await alice.getByRole("button", { name: "Save optional recovery email choice" }).click();
-  await alice.getByText("Recovery email setting saved.").waitFor();
-  assert.equal((await state(alice)).profile.recoveryEmail, "alice@example.test");
-
   const aliceOriginal = await aliceDevice.cdp.send("WebAuthn.getCredentials", { authenticatorId: aliceDevice.id });
   await aliceDevice.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: aliceDevice.id });
   aliceDevice.id = await authenticator(aliceDevice.cdp);
@@ -171,11 +167,6 @@ try {
   const originalIndex = (await state(alice)).profile.passkeys.findIndex(({ id }) => id === aliceProfile.passkeys[0].id);
   await alice.getByRole("button", { name: `Remove passkey ${originalIndex + 1}` }).click();
   await alice.getByText("Passkey removed.").waitFor();
-  await alice.getByLabel("Email (optional)", { exact: true }).fill("");
-  await alice.getByRole("button", { name: "Save optional recovery email choice" }).click();
-  await alice.getByText("Recovery email setting saved.").waitFor();
-  assert.equal((await state(alice)).profile.recoveryEmail, "");
-
   const aliceBackup = await aliceDevice.cdp.send("WebAuthn.getCredentials", { authenticatorId: aliceDevice.id });
   const otherSession = await browser.newPage();
   const otherDevice = await client(otherSession);
@@ -288,6 +279,7 @@ try {
   assert.equal((await state(otherSession)).profile, null);
   await request(alice, "register/begin", 200, { data: { nickname: "BrowserAlice2", accepted: true, agreement: "2026-12-21-draft1" } });
 
+  await checkRecovery(browser);
   assert.equal((await alice.request.get(`${origin}/api/themes`)).status(), 200);
   const legacy = compose(["exec", "-T", "web", "sh", "-c",
     "wget -S -O /dev/null --post-data='{}' http://backend:8080/themes 2>&1 || true"]);
@@ -295,4 +287,183 @@ try {
   console.log("Virtual passkey registration, authentication, settings and rejection checks passed.");
 } finally {
   await browser.close();
+}
+async function checkRecovery(browser) {
+  const sink = process.env.SHOP_MAIL_URL;
+  assert.match(sink ?? "", /^http:\/\/127\.0\.0\.1:\d+$/);
+  async function mail(address, purpose, previous = []) {
+    const subject = purpose === "verify" ? "Verify your Moodle Theme Shop recovery email" : "Recover your Moodle Theme Shop account";
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const list = await fetch(`${sink}/api/v1/messages`, { signal: AbortSignal.timeout(2000) });
+      assert.equal(list.status, 200);
+      const { messages } = await list.json();
+      const item = messages.find(message => message.Subject === subject &&
+        message.To.some(to => to.Address === address) && !previous.includes(message.ID));
+      if (item) {
+        const response = await fetch(`${sink}/api/v1/message/${item.ID}`, { signal: AbortSignal.timeout(2000) });
+        const message = await response.json();
+        const proof = new RegExp(`#${purpose}=([A-Za-z0-9_-]{43})`).exec(message.Text)?.[1];
+        assert.ok(proof, "mail contains a fragment token");
+        return { id: item.ID, proof, url: `${origin}/account#${purpose}=${proof}` };
+      }
+      await setTimeout(200);
+    }
+    throw new Error("Expected transactional email did not reach Mailpit.");
+  }
+
+  const account = "RecoveryAlice";
+  const otherAccount = "RecoveryBob";
+  const owner = await browser.newPage({ viewport: { width: 320, height: 800 } });
+  const adversary = await browser.newPage();
+  const replacement = await browser.newPage();
+  const emailReplacement = await browser.newPage();
+  for (const page of [owner, adversary, replacement, emailReplacement]) {
+    page.setDefaultTimeout(10_000);
+    await client(page);
+    await page.goto(`${origin}/account`);
+  }
+  const attempt = (page, proof, status, { nickname = account, method = "code" } = {}) =>
+    request(page, "recover/begin", status, { data: { nickname, method, proof } });
+  const ownerRow = `account_id=(SELECT id FROM shop_accounts WHERE nickname='${account}')`;
+
+  await fillAndSign(owner, account, "Create account");
+  await owner.getByText("Signed in as").waitFor();
+  await fillAndSign(adversary, otherAccount, "Create account");
+  await adversary.getByText("Signed in as").waitFor();
+  const original = (await state(owner)).profile;
+  assert.equal(original.recoveryEmail, "");
+  await owner.getByRole("button", { name: "Generate offline recovery codes" }).click();
+  const list = owner.getByRole("list", { name: "New offline recovery codes" });
+  await list.waitFor();
+  const codes = await list.getByRole("listitem").allTextContents();
+  assert.equal(codes.length, 10);
+  assert.equal(new Set(codes).size, 10);
+  assert.ok(codes.every(code => /^[A-Za-z0-9_-]{32}$/.test(code)));
+  assert.match(sql(`SELECT count(*) FROM shop_recovery_codes WHERE ${ownerRow} AND length(token_hash)=32`), /\b10$/);
+  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await owner.reload();
+  await owner.getByText("10 unused offline codes").waitFor();
+  assert.equal(await list.count(), 0);
+
+  await attempt(adversary, codes[0], 401, { nickname: otherAccount });
+  await attempt(adversary, codes[0], 401, { nickname: "RecoveryMissing" });
+  sql(`UPDATE shop_accounts SET status='banned' WHERE nickname='${account}'`);
+  await attempt(replacement, codes[0], 401);
+  sql(`UPDATE shop_accounts SET status='active',role='moderator' WHERE nickname='${account}'`);
+  const rawBegin = (page) => page.request.post(`${origin}/api/account/recover/begin`, {
+    headers: { Origin: origin }, data: { nickname: account, method: "code", proof: codes[0] }, timeout: 10_000,
+  });
+  const racers = [replacement, emailReplacement];
+  const starts = await Promise.all(racers.map(rawBegin));
+  const winner = starts.findIndex(response => response.status() === 200);
+  assert.ok(winner >= 0);
+  assert.ok([401, 409].includes(starts[1 - winner].status()));
+  const winningPage = racers[winner];
+  const enrollment = await credential(winningPage, await starts[winner].json(), true);
+  await request(adversary, "recover/finish", 401, { data: enrollment });
+  // An existing ban is also enforced after a challenge has been issued.
+  sql(`UPDATE shop_accounts SET status='banned' WHERE nickname='${account}'`);
+  await request(winningPage, "recover/finish", 401, { data: enrollment });
+  sql(`UPDATE shop_accounts SET status='active' WHERE nickname='${account}'`);
+  const finished = await Promise.all([0, 1].map(() => winningPage.request.post(`${origin}/api/account/recover/finish`, {
+    headers: { Origin: origin }, data: enrollment, timeout: 10_000,
+  })));
+  const statuses = finished.map(response => response.status());
+  assert.equal(statuses.filter(status => status === 204).length, 1);
+  assert.ok(statuses.some(status => [401, 409].includes(status)));
+  await request(winningPage, "recover/finish", 401, { data: enrollment });
+  const offline = (await state(winningPage)).profile;
+  assert.equal(offline.nickname, account);
+  assert.equal(offline.role, "moderator");
+  assert.equal(offline.passkeys.length, 1);
+  assert.notEqual(offline.passkeys[0].id, original.passkeys[0].id);
+  assert.equal(offline.sessions.length, 1);
+  assert.equal(offline.recoveryCodes, 0);
+  assert.equal((await state(owner)).profile, null);
+  await attempt(adversary, codes[1], 401);
+  assert.deepEqual((await state(adversary)).profile.nickname, otherAccount);
+
+  const firstAddress = "recovery-first@example.test";
+  const secondAddress = "recovery-second@example.test";
+  async function startVerification(address) {
+    await request(winningPage, "recovery-email", 204, { method: "PUT", data: { email: address } });
+    return mail(address, "verify");
+  }
+
+  const staleVerification = await startVerification(firstAddress);
+  sql(`UPDATE shop_recovery_tokens SET expires_at=now()-INTERVAL '1 second' WHERE ${ownerRow} AND purpose='verify'`);
+  await request(winningPage, "recovery-email/verify", 401, { data: { proof: staleVerification.proof } });
+  await request(winningPage, "recovery-email", 204, { method: "PUT", data: { email: firstAddress } });
+  const initial = await mail(firstAddress, "verify", [staleVerification.id]);
+  assert.equal((await state(winningPage)).profile.recoveryEmail, "");
+  await request(adversary, "recovery-email/verify", 401, { data: { proof: initial.proof } });
+  const scanner = await browser.newPage();
+  assert.equal((await scanner.goto(initial.url)).status(), 200);
+  await scanner.getByText(/Sign in to the account that requested/).waitFor();
+  assert.match(sql(`SELECT count(*) FROM shop_recovery_tokens WHERE ${ownerRow} AND purpose='verify'`), /\b1$/);
+  await winningPage.goto(initial.url);
+  await winningPage.getByRole("button", { name: "Verify recovery email" }).click();
+  await winningPage.getByText("Recovery email verified.").waitFor();
+  assert.equal((await state(winningPage)).profile.recoveryEmail, firstAddress);
+  await request(winningPage, "recovery-email/verify", 401, { data: { proof: initial.proof } });
+
+  const change = await startVerification(secondAddress);
+  assert.equal((await state(winningPage)).profile.recoveryEmail, firstAddress);
+  const verifications = await Promise.all([0, 1].map(() => winningPage.request.post(
+    `${origin}/api/account/recovery-email/verify`, {
+      headers: { Origin: origin }, data: { proof: change.proof }, timeout: 10_000,
+    },
+  )));
+  const verificationStatuses = verifications.map(response => response.status());
+  assert.equal(verificationStatuses.filter(status => status === 204).length, 1);
+  assert.ok(verificationStatuses.some(status => [401, 409].includes(status)));
+  assert.equal((await state(winningPage)).profile.recoveryEmail, secondAddress);
+  await request(scanner, "recover/email", 204, { data: { nickname: "RecoveryMissing" } });
+  await request(scanner, "recover/email", 204, { data: { nickname: otherAccount } });
+  await request(scanner, "recover/email", 204, { data: { nickname: account } });
+  const expired = await mail(secondAddress, "email");
+  sql(`UPDATE shop_recovery_tokens SET expires_at=now()-INTERVAL '1 second' WHERE ${ownerRow} AND purpose='email'`);
+  await attempt(scanner, expired.proof, 401, { method: "email" });
+  await request(scanner, "recover/email", 204, { data: { nickname: account } });
+  const recovery = await mail(secondAddress, "email", [expired.id]);
+  assert.equal((await scanner.request.get(recovery.url)).status(), 200);
+  await scanner.goto(recovery.url);
+  await scanner.getByText("Recover your account", { exact: true }).waitFor();
+  await attempt(adversary, recovery.proof, 401, { nickname: otherAccount, method: "email" });
+  const fresh = racers[1 - winner];
+  await fresh.goto(recovery.url);
+  await fresh.getByLabel("Nickname", { exact: true }).fill(account);
+  await fresh.getByRole("button", { name: "Create replacement passkey" }).click();
+  await fresh.getByText(/Account recovered/).waitFor();
+  assert.equal((await state(winningPage)).profile, null);
+  assert.equal((await state(fresh)).profile.recoveryEmail, secondAddress);
+  await attempt(scanner, recovery.proof, 401, { method: "email" });
+  await request(scanner, "recover/email", 204, { data: { nickname: account } });
+  const removed = await mail(secondAddress, "email", [expired.id, recovery.id]);
+  await fresh.getByRole("button", { name: "Remove recovery email" }).click();
+  await fresh.getByText(/Recovery email removed/).waitFor();
+  assert.equal((await state(fresh)).profile.recoveryEmail, "");
+  await attempt(scanner, removed.proof, 401, { method: "email" });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await request(scanner, "recover/email", 204, { data: { nickname: "RecoveryLimit" } });
+  }
+  const limited = await scanner.request.post(`${origin}/api/account/recover/email`, {
+    headers: { Origin: origin, "X-Forwarded-For": "192.0.2.42" }, data: { nickname: "RecoveryLimit" }, timeout: 10_000,
+  });
+  assert.equal(limited.status(), 429);
+  assert.ok(Number(limited.headers()["retry-after"]) > 0);
+  const firstSet = await request(adversary, "recovery-codes", 200);
+  const secondSet = await request(adversary, "recovery-codes", 200);
+  await attempt(scanner, firstSet.codes[0], 401, { nickname: otherAccount });
+  const revokedEnrollment = await attempt(scanner, secondSet.codes[0], 200, { nickname: otherAccount });
+  await client(scanner);
+  const pendingRevocation = await credential(scanner, revokedEnrollment, true);
+  await request(adversary, "recovery-codes", 204, { method: "DELETE" });
+  await attempt(scanner, secondSet.codes[1], 401, { nickname: otherAccount });
+  await request(scanner, "recover/finish", 401, { data: pendingRevocation });
+  sql(`UPDATE shop_sessions SET verified_at=now()-INTERVAL '6 minutes'
+    WHERE account_id=(SELECT id FROM shop_accounts WHERE nickname='${otherAccount}')`);
+  await request(adversary, "recovery-codes", 403);
+  await request(adversary, "recovery-codes", 403, { method: "DELETE" });
+  console.log("Virtual passkey recovery, Mailpit, expiry, races, bans, cross-account isolation and revocation passed.");
 }

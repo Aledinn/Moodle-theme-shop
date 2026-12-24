@@ -18,7 +18,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    entrypoint: [/bin/bash, -e, -o, pipefail, -c, 'cat /migrations/000-local.sql /migrations/001.sql /migrations/002-accounts.sql /migrations/003-agreements.sql | /cockroach/cockroach sql --insecure --host=db:26257']
+    entrypoint: [/bin/bash, -e, -o, pipefail, -c, 'cat /migrations/000-local.sql /migrations/001.sql /migrations/002-accounts.sql /migrations/003-agreements.sql /migrations/004-recovery.sql | /cockroach/cockroach sql --insecure --host=db:26257']
     volumes:
       - ./apps/backend/migrations:/migrations:ro
     restart: "no"
@@ -39,7 +39,17 @@ services:
       PGDATABASE: mydb
       SHOP_PUBLIC_ORIGIN: "${SHOP_PUBLIC_ORIGIN:-}"
       SHOP_LOCAL_REGISTRATION: "${SHOP_LOCAL_REGISTRATION:-false}"
+      SHOP_RECOVERY_SMTP_ADDR: "${SHOP_RECOVERY_SMTP_ADDR:-}"
+      SHOP_RECOVERY_SMTP_FROM: "${SHOP_RECOVERY_SMTP_FROM:-}"
     restart: on-failure
+
+  mailpit:
+    image: axllent/mailpit:v1.27.0
+    profiles: [recovery-mail]
+    environment:
+      MP_MAX_MESSAGES: "100"
+    ports:
+      - "127.0.0.1:${SHOP_MAIL_PORT:-0}:8025"
 
   web:
     build:

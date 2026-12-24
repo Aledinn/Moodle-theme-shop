@@ -24,7 +24,7 @@ website is published, bound to loopback; neither Go nor the insecure local
 CockroachDB exposes a host port. Do not use this configuration for public hosting.
 
 Startup waits for the database SQL health check. The one-shot `bootstrap` service
-runs `apps/backend/migrations/000-local.sql` to create `mydb`, then applies `001.sql`, `002-accounts.sql` and `003-agreements.sql`. See [accounts](accounts.md) for the local registration setup.
+runs `apps/backend/migrations/000-local.sql` to create `mydb`, then applies `001.sql`, `002-accounts.sql`, `003-agreements.sql` and `004-recovery.sql`. See [accounts](accounts.md) for the local registration setup.
 Go then starts. Website health checks require a successful catalog
 API response. A successful `up --wait` means the API and schema are ready; inspect
 `bootstrap` logs if startup fails. Subsequent starts retain data and can rerun the

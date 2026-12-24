@@ -1,5 +1,5 @@
 import { LegalLinks, legal } from "./Legal";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 type Passkey = { id: string; created: string };
@@ -8,13 +8,14 @@ type Profile = {
   nickname: string;
   agreementCurrent: boolean;
   recoveryEmail: string;
-
+  recoveryCodes: number;
   passkeys: Passkey[];
   sessions: Session[];
 };
 type AccountState = {
   enabled: boolean;
   registration: boolean;
+  recoveryEmailAvailable: boolean;
   agreement: string;
   profile: Profile | null;
 };
@@ -40,14 +41,14 @@ function canUsePasskeys() {
     typeof credential.prototype.toJSON === "function";
 }
 
-async function ceremony(action: "register" | "login" | "add" | "verify", nickname?: string, accepted = false) {
+async function ceremony(action: "register" | "login" | "add" | "verify" | "recover", data?: object) {
   if (!canUsePasskeys()) throw new Error("Open the shop in a secure context with a current passkey-capable browser.");
   const { publicKey } = await accountRequest<{ publicKey: unknown }>(
-    `${action}/begin`, "POST", nickname === undefined ? undefined : { nickname, ...(action === "register" ? { agreement: legal.version, accepted } : {}) },
+    `${action}/begin`, "POST", data,
   );
   let credential: Credential | null;
   try {
-    credential = action === "register" || action === "add"
+    credential = action === "register" || action === "add" || action === "recover"
       ? await navigator.credentials.create({
           publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(publicKey as PublicKeyCredentialCreationOptionsJSON),
         })
@@ -85,6 +86,8 @@ function NicknameField({ value = "" }: { value?: string }) {
   );
 }
 
+type RecoveryLink = { purpose: "verify" | "email"; proof: string };
+
 export function Account() {
   const [state, setState] = useState<AccountState>();
   const [accepted, setAccepted] = useState(false);
@@ -92,14 +95,40 @@ export function Account() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [codes, setCodes] = useState<string[]>([]);
+  const [recovering, setRecovering] = useState(false);
+  const [link, setLink] = useState<RecoveryLink>();
+  const recoveryHeading = useRef<HTMLLegendElement>(null);
+
+  useEffect(() => {
+    if (recovering && state?.enabled) recoveryHeading.current?.focus();
+  }, [recovering, state?.enabled]);
 
   useEffect(() => {
     document.title = "Account · Moodle Theme Shop";
     let active = true;
-    accountRequest<AccountState>("state")
-      .then((data) => { if (active) setState(data); })
-      .catch(() => { if (active) setError("Could not load your account. Reload this page to try again."); });
-    return () => { active = false; };
+    function loadAccount() {
+      accountRequest<AccountState>("state")
+        .then((data) => { if (active) setState(data); })
+        .catch(() => { if (active) setError("Could not load your account. Reload this page to try again."); });
+    }
+    function readRecoveryLink() {
+      const fragment = /^(verify|email)=([A-Za-z0-9_-]{43})$/.exec(window.location.hash.slice(1));
+      if (!fragment) return;
+      setLink({ purpose: fragment[1] === "verify" ? "verify" : "email", proof: fragment[2] });
+      setRecovering(fragment[1] === "email");
+      history.replaceState(history.state, "", window.location.pathname + window.location.search);
+    }
+    function onLinkChange() {
+      readRecoveryLink();
+      loadAccount();
+    }
+    onLinkChange();
+    window.addEventListener("hashchange", onLinkChange);
+    return () => {
+      active = false;
+      window.removeEventListener("hashchange", onLinkChange);
+    };
   }, []);
 
   async function perform(task: () => Promise<unknown>, success: string) {
@@ -115,7 +144,7 @@ export function Account() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "The request failed.");
       const refreshed = await accountRequest<AccountState>("state").catch(() => null);
-      if (refreshed) { setState(refreshed); setAccepted(false); }
+      if (refreshed) { setState(refreshed); setAccepted(false); if (!refreshed.profile) setCodes([]); }
     } finally {
       setBusy(false);
     }
@@ -125,7 +154,7 @@ export function Account() {
     event.preventDefault();
     const nickname = String(new FormData(event.currentTarget).get("nickname"));
     const register = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "register";
-    void perform(() => ceremony(register ? "register" : "login", nickname, accepted), register ? "Account created." : "Signed in.");
+    void perform(() => ceremony(register ? "register" : "login", register ? { nickname, agreement: legal.version, accepted } : { nickname }), register ? "Account created." : "Signed in.");
   }
 
   function rename(event: FormEvent<HTMLFormElement>) {
@@ -137,7 +166,43 @@ export function Account() {
   function saveEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const email = String(new FormData(event.currentTarget).get("email"));
-    void perform(() => accountRequest("recovery-email", "PUT", { email }), "Recovery email setting saved.");
+    event.currentTarget.reset();
+    void perform(() => accountRequest("recovery-email", "PUT", { email }), "Verification requested. Check your email and open the verification link.");
+  }
+
+  function recover(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const nickname = String(fields.get("nickname"));
+    const sendLink = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "email";
+    if (sendLink) {
+      void perform(() => accountRequest("recover/email", "POST", { nickname }),
+        "If that account has an active recovery address, a link will be sent.");
+      return;
+    }
+    const proof = link?.purpose === "email" ? link.proof : String(fields.get("proof"));
+    const method = link?.purpose === "email" ? "email" : "code";
+    if (!proof.trim()) {
+      setError("Enter an offline recovery code or request a recovery email.");
+      setMessage("");
+      return;
+    }
+    void perform(async () => {
+      await ceremony("recover", { nickname, proof, method });
+      setRecovering(false);
+      setLink(undefined);
+      setCodes([]);
+    }, "Account recovered. The replacement passkey is now active. Generate new offline codes.");
+  }
+
+  function clearCodes() {
+    setCodes([]);
+  }
+
+  function signOut() {
+    clearCodes();
+    return accountRequest("logout", "POST");
   }
 
   const profile = state?.profile;
@@ -149,7 +214,26 @@ export function Account() {
       <p role="status">{message || (busy ? "Working…" : !state && !error ? "Loading account…" : "")}</p>
       <p role="alert">{error}</p>
       {state && !state.enabled && <p>Accounts are currently unavailable.</p>}
-      {state?.enabled && !profile && (
+      {state?.enabled && recovering && (
+        <form onSubmit={recover}>
+          <fieldset disabled={busy}>
+            <legend ref={recoveryHeading} tabIndex={-1}>Recover your account</legend>
+            <p>Recovery replaces your existing passkeys, signs out your sessions and revokes your offline codes.</p>
+            <NicknameField />
+            {link?.purpose !== "email" && <label>Offline recovery code
+              <input name="proof" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={64} />
+            </label>}
+            <button type="submit">Create replacement passkey</button>
+            {link?.purpose !== "email" && state.recoveryEmailAvailable &&
+              <button type="submit" value="email">Send recovery email</button>}
+            <button type="button" onClick={() => { setRecovering(false); setLink(undefined); }}>Cancel recovery</button>
+            <p>If you lose every passkey and recovery method, the shop cannot restore access to your account.</p>
+          </fieldset>
+        </form>
+      )}
+      {state?.enabled && !profile && link?.purpose === "verify" &&
+        <p>Sign in to the account that requested this verification, then confirm the email below.</p>}
+      {state?.enabled && !profile && !recovering && (
         <form onSubmit={sign}>
           <fieldset disabled={busy}>
             <legend>Sign in with a passkey</legend>
@@ -164,7 +248,9 @@ export function Account() {
           </fieldset>
         </form>
       )}
-      {profile && (
+      {state?.enabled && !profile && !recovering &&
+        <button type="button" disabled={busy} onClick={() => setRecovering(true)}>Recover account</button>}
+      {profile && !recovering && (
         <>
           {!profile.agreementCurrent && <section><h2>Updated agreements require your acceptance</h2><LegalLinks />
             <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> I accept the current Terms of Use and Content Rules.</label>
@@ -172,7 +258,7 @@ export function Account() {
           </section>}
           <p>Signed in as <strong>{profile.nickname}</strong></p>
           <button type="button" disabled={busy} onClick={() => void perform(
-            () => accountRequest("logout", "POST"), "Signed out.",
+            signOut, "Signed out.",
           )}>Sign out</button>
           <section aria-labelledby="account-identity">
             <h2 id="account-identity">Profile</h2>
@@ -183,17 +269,46 @@ export function Account() {
                 <button type="submit">Save nickname</button>
               </fieldset>
             </form>
-            <form key={profile.recoveryEmail} onSubmit={saveEmail}>
+          </section>
+          <section aria-labelledby="account-recovery">
+            <h2 id="account-recovery">Account recovery</h2>
+            <p>Generate offline codes or verify an optional email address. Recovery changes require a recent passkey check.</p>
+            <p>{profile.recoveryCodes} unused offline codes</p>
+            <button type="button" disabled={busy} onClick={() => void perform(async () => {
+              clearCodes();
+              const result = await accountRequest<{ codes: string[] }>("recovery-codes", "POST");
+              setCodes(result.codes);
+            }, "New recovery codes generated.")}>
+              {profile.recoveryCodes ? "Replace offline recovery codes" : "Generate offline recovery codes"}
+            </button>
+            <button type="button" disabled={busy || profile.recoveryCodes === 0} onClick={() => void perform(async () => {
+              await accountRequest("recovery-codes", "DELETE");
+              clearCodes();
+            }, "Offline recovery codes revoked.")}>Revoke offline recovery codes</button>
+            {codes.length > 0 && <div>
+              <p>Save these codes somewhere safe offline now. Each works once and is shown only here.</p>
+              <ul className="account-recovery-codes" aria-label="New offline recovery codes">{codes.map(code => <li key={code}><code>{code}</code></li>)}</ul>
+              <button type="button" onClick={clearCodes}>Hide recovery codes</button>
+            </div>}
+            <h3>Optional recovery email</h3>
+            <p>{profile.recoveryEmail ? <>Verified address <strong>{profile.recoveryEmail}</strong></> : "No verified address."}</p>
+            {state?.recoveryEmailAvailable && <form onSubmit={saveEmail}>
               <fieldset disabled={busy}>
-                <legend>Recovery email</legend>
-                <label>Email (optional)
-                  <input name="email" type="email" autoComplete="email" maxLength={254}
-                    defaultValue={profile.recoveryEmail} aria-describedby="recovery-help" />
+                <legend>{profile.recoveryEmail ? "Change recovery email" : "Enable email recovery"}</legend>
+                <label>Email address
+                  <input name="email" type="email" autoComplete="email" maxLength={254} required />
                 </label>
-                <p id="recovery-help">The address is stored unverified. Email recovery is unavailable. Leave the field blank and save to remove the address.</p>
-                <button type="submit">Save optional recovery email choice</button>
+                <button type="submit">Send verification email</button>
               </fieldset>
-            </form>
+            </form>}
+            {link?.purpose === "verify" && <button type="button" disabled={busy} onClick={() => void perform(async () => {
+              await accountRequest("recovery-email/verify", "POST", { proof: link.proof });
+              setLink(undefined);
+            }, "Recovery email verified.")}>Verify recovery email</button>}
+            <button type="button" disabled={busy} onClick={() => void perform(
+              () => accountRequest("recovery-email", "PUT", { email: "" }),
+              "Recovery email removed and pending links revoked.",
+            )}>Remove recovery email</button>
           </section>
           <section aria-labelledby="account-security">
             <h2 id="account-security">Passkeys and security</h2>
@@ -231,14 +346,14 @@ export function Account() {
           </section>
           <section aria-labelledby="account-delete">
             <h2 id="account-delete">Delete account</h2>
-            <p>Deletion removes your nickname, passkeys, recovery email and sessions from the active shop. Curated themes and their author text stay in the catalog and its backups. Deleted database rows may remain in database history until garbage collection.</p>
+            <p>Deletion removes your nickname, passkeys, recovery credentials and sessions from the active shop. Curated themes and their author text stay in the catalog and its backups. Deleted database rows may remain in database history until garbage collection.</p>
             <label>
               <input type="checkbox" checked={confirmDelete} disabled={busy}
                 onChange={(event) => setConfirmDelete(event.currentTarget.checked)} />
               I want to permanently delete this account.
             </label>
             <button type="button" disabled={busy || !confirmDelete} onClick={() => void perform(
-              () => accountRequest("settings", "DELETE"), "Account deleted.",
+              async () => { await accountRequest("settings", "DELETE"); clearCodes(); }, "Account deleted.",
             )}>Delete account</button>
           </section>
         </>

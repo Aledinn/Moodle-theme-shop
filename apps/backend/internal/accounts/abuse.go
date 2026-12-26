@@ -83,6 +83,8 @@ func (s *Service) ConfigureAbuse() error {
 	}
 	for _, defaults := range []abusePolicy{
 		{"register", 180, 12, 0, 0},
+		{"login", 600, 40, 20, 10},
+		{"login_finish", 600, 40, 0, 0},
 		{"auth", 600, 40, 20, 10},
 		{"mail", 60, 6, 3, 2},
 		{"proof", 300, 20, 10, 5},
@@ -145,8 +147,11 @@ func abuseClass(path string) string {
 		return "logout"
 	case "/register/begin", "/register/finish":
 		return "register"
-	case "/login/begin", "/login/finish", "/verify/begin", "/verify/finish",
-		"/add/begin", "/add/finish":
+	case "/login/begin":
+		return "login"
+	case "/login/finish":
+		return "login_finish"
+	case "/verify/begin", "/verify/finish", "/add/begin", "/add/finish":
 		return "auth"
 	case "/recover/email", "/recovery-email":
 		return "mail"
@@ -268,7 +273,10 @@ func (s *Service) abuseTarget(r *http.Request, path string) (abuseTarget, error)
 		}
 		return abuseTarget{kind: "nickname", nickname: strings.ToLower(input.Nickname)}, nil
 	case "/login/finish":
-		return abuseTarget{kind: "challenge", key: s.cookieHash(r, "login")}, nil
+		// A finish consumes a browser-bound, single-use challenge. Charge
+		// the peer/global budgets without allowing public traffic to use up
+		// the target's passkey-verification or session-operation allowance.
+		return abuseTarget{}, nil
 	default:
 		return abuseTarget{kind: "session", key: s.cookieHash(r, "session")}, nil
 	}
@@ -280,10 +288,7 @@ func (t abuseTarget) identify(r *http.Request, tx *sql.Tx) (string, bool, error)
 	switch {
 	case t.kind == "nickname":
 		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_accounts a WHERE nickname_key=$1`, t.nickname)
-	case t.kind == "challenge" && t.key != nil:
-		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_challenges c
-			JOIN shop_accounts a ON a.id=c.account_id
-			WHERE c.token_hash=$1 AND c.purpose='login' AND c.expires_at>now()`, t.key)
+
 	case t.kind == "session" && t.key != nil:
 		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_sessions s
 			JOIN shop_accounts a ON a.id=s.account_id

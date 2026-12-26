@@ -44,9 +44,9 @@ func TestAbuseTrustsOnlyConfiguredProxies(t *testing.T) {
 func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 	db := moderationDB(t)
 	t.Setenv("SHOP_ABUSE_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	t.Setenv("SHOP_LIMIT_AUTH_GLOBAL", "4")
-	t.Setenv("SHOP_LIMIT_AUTH_IP", "2")
-	t.Setenv("SHOP_LIMIT_AUTH_NEW_ACCOUNT", "1")
+	t.Setenv("SHOP_LIMIT_LOGIN_GLOBAL", "4")
+	t.Setenv("SHOP_LIMIT_LOGIN_IP", "2")
+	t.Setenv("SHOP_LIMIT_LOGIN_NEW_ACCOUNT", "1")
 	t.Setenv("SHOP_LIMIT_WRITE_NEW_ACCOUNT", "1")
 	token := randomID(32)
 	for _, statement := range []struct {
@@ -107,6 +107,9 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 	clock = clock.Add(time.Minute)
 	allow(0, "/login/begin", "192.0.2.1:8000", "", "", 200, `{"nickname":"NEW_ACCOUNT"}`)
 	allow(1, "/login/begin", "192.0.2.2:8000", "", "", 429, `{"nickname":"new_account"}`)
+	allow(1, "/verify/begin", "192.0.2.2:8000", "", token, 200)
+	allow(0, "/add/begin", "192.0.2.2:8000", "", token, 200)
+	allow(1, "/login/finish", "192.0.2.2:8000", "", "", 200)
 	allow(1, "/recover/email", "192.0.2.1:8000", "", "", 200)
 	allow(0, "/recover/begin", "192.0.2.1:8000", "", "", 200)
 

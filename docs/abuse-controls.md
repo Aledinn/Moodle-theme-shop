@@ -25,6 +25,8 @@ during its first 24 hours. Limits can be changed with
 | Class | All | IP | Account | New account |
 | --- | ---: | ---: | ---: | ---: |
 | Register | 180 | 12 | | |
+| Login initiation | 600 | 40 | 20 | 10 |
+| Login finish | 600 | 40 | | |
 | Auth | 600 | 40 | 20 | 10 |
 | Mail | 60 | 6 | 3 | 2 |
 | Proof | 300 | 20 | 10 | 5 |
@@ -38,7 +40,9 @@ The backend takes at most 16 concurrent protected writes per replica
 available during moderator address restrictions. The production gateway additionally limits account
 connections to 24 per client and 128 per gateway. The account body cap is
 64 KiB (`SHOP_ACCOUNT_BODY_BYTES`), and the upload cap is 256 KiB
-(`SHOP_UPLOAD_BODY_BYTES`). Operators may lower those caps. Existing recovery
+(`SHOP_UPLOAD_BODY_BYTES`). Operators may lower those caps. Public login initiation uses the LOGIN class and a nickname-targeted budget.
+Login completion uses LOGIN_FINISH and a one-time browser-bound challenge.
+Session-backed passkey verification and enrollment use AUTH. Existing recovery
 nickname, proof, and email budgets still apply, along with the independent
 recovery ingress limits. Public registration and community writes remain
 gated by their rollout settings and policy approval.

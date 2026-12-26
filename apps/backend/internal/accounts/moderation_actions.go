@@ -39,15 +39,17 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 	}
 	_, err = s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
 		var revision int64
-		if err := tx.QueryRowContext(ctx, `SELECT publication_revision FROM themes WHERE id=$1`, id).Scan(&revision); err != nil {
+		var owner sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT t.publication_revision,s.owner_id FROM themes t
+			LEFT JOIN shop_theme_submissions s ON s.public_id=t.id WHERE t.id=$1`, id).Scan(&revision, &owner); err != nil {
 			return missing(err, notFound)
 		}
 		if revision != expected {
 			return failure{409, "This theme changed. Reload the details before reporting it."}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports (theme_id,reporter_id,reason,publication_revision)
-			VALUES ($1,$2,$3,$4) ON CONFLICT (theme_id,publication_revision,reporter_id) WHERE resolution IS NULL DO NOTHING`,
-			id, u.id, reason, revision)
+		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports (theme_id,reporter_id,reason,publication_revision,owner_id)
+			VALUES ($1,$2,$3,$4,$5) ON CONFLICT (theme_id,publication_revision,reporter_id) WHERE resolution IS NULL DO NOTHING`,
+			id, u.id, reason, revision, owner)
 		return err
 	})
 	return nil, err
@@ -122,23 +124,21 @@ func (s *Service) resolveReport(_ http.ResponseWriter, r *http.Request) (any, er
 		}
 		var themeID sql.NullInt64
 		var revision int64
-		err := tx.QueryRowContext(ctx, `UPDATE shop_theme_reports SET resolution=$1
-			WHERE id=$2 AND resolution IS NULL RETURNING theme_id,publication_revision`, reason, id).Scan(&themeID, &revision)
+		var owner sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT theme_id,publication_revision,owner_id FROM shop_theme_reports
+			WHERE id=$1 AND resolution IS NULL FOR UPDATE`, id).Scan(&themeID, &revision, &owner)
 		if err != nil {
 			return missing(err, notFound)
+		}
+		if owner.Valid && owner.String == u.id {
+			return forbidden
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE shop_theme_reports SET resolution=$1 WHERE id=$2`, reason, id); err != nil {
+			return err
 		}
 		if input.Action == "unpublish" {
 			if !themeID.Valid {
 				return reviewConflict
-			}
-			var owner sql.NullString
-			err := tx.QueryRowContext(ctx, `SELECT owner_id FROM shop_theme_submissions
-				WHERE public_id=$1 FOR UPDATE`, themeID.Int64).Scan(&owner)
-			if err != nil && err != sql.ErrNoRows {
-				return err
-			}
-			if owner.Valid && owner.String == u.id {
-				return forbidden
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE shop_theme_submissions
 				SET state='unpublished',public_id=NULL,reason=$2,revision=revision+1,updated_at=now()

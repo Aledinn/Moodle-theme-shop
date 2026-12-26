@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS shop_theme_reports (
     id INT8 PRIMARY KEY DEFAULT unique_rowid(),
     theme_id INT8 REFERENCES themes(id) ON DELETE SET NULL,
     reporter_id TEXT REFERENCES shop_accounts(id) ON DELETE SET NULL,
+    owner_id TEXT REFERENCES shop_accounts(id) ON DELETE SET NULL,
     publication_revision INT8 NOT NULL,
     reason TEXT NOT NULL,
     resolution TEXT,

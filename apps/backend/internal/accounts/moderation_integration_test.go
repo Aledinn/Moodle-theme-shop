@@ -167,6 +167,16 @@ func TestModerationWorkflow(t *testing.T) {
 	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil || len(reports) != 1 {
 		t.Fatalf("expected one report: %v (%v)", reports, err)
 	}
+	if _, err := db.ExecContext(t.Context(), "UPDATE shop_accounts SET role='moderator' WHERE id='author'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"resolve", "unpublish"} {
+		request("POST", "/api/account/moderation/reports/"+reports[0].ID, author,
+			fmt.Sprintf(`{"action":%q,"reason":"Own report"}`, action), 403)
+	}
+	if _, err := db.ExecContext(t.Context(), "UPDATE shop_accounts SET role='member' WHERE id='author'"); err != nil {
+		t.Fatal(err)
+	}
 	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff, `{"action":"resolve","reason":"Reviewed"}`, 204)
 	request("POST", report, other, `{"revision":"1","reason":"A new concern"}`, 204)
 	request("PUT", private, author, string(fixture), 200)

@@ -104,6 +104,7 @@ type submissionView struct {
 	State            string          `json:"state"`
 	PublicID         string          `json:"publicId"`
 	Reason           string          `json:"reason"`
+	CanApprove       bool            `json:"canApprove"`
 	CanAppeal        bool            `json:"canAppeal"`
 	AppealStatus     string          `json:"appealStatus"`
 	AppealResolution string          `json:"appealResolution"`
@@ -149,13 +150,15 @@ func (s *Service) listSubmissions(staff bool) action {
 		rows, err := tx.QueryContext(ctx, `SELECT s.id::STRING,s.revision::STRING,s.state,
 			coalesce(s.public_id::STRING,''),s.reason,s.candidate,
 			CASE WHEN a.id IS NULL THEN '' WHEN a.resolution IS NULL THEN 'open' ELSE 'resolved' END,
-			coalesce(a.resolution,''), s.state IN ('rejected','unpublished') AND
+			coalesce(a.resolution,''), s.state='pending' AND s.owner_id IS NOT NULL, s.state IN ('rejected','unpublished') AND
 			(a.id IS NULL OR (a.resolution IS NOT NULL AND a.revision != s.revision)) FROM shop_theme_submissions s
 			LEFT JOIN LATERAL (
 				SELECT id,revision,resolution FROM shop_moderation_appeals WHERE submission_id=s.id
 				ORDER BY (resolution IS NULL) DESC, revision DESC LIMIT 1
 			) a ON true
-			WHERE s.id>$1 AND ($2 OR s.owner_id=$3) ORDER BY s.id LIMIT 10`, after, staff, u.id)
+			WHERE s.id>$1 AND ($2 OR s.owner_id=$3)
+			AND (s.owner_id IS NOT NULL OR s.public_id IS NOT NULL OR s.state<>'pending')
+			ORDER BY s.id LIMIT 10`, after, staff, u.id)
 		if err != nil {
 			return nil, err
 		}
@@ -163,7 +166,7 @@ func (s *Service) listSubmissions(staff bool) action {
 		items := []submissionView{}
 		for rows.Next() {
 			var item submissionView
-			if err := rows.Scan(&item.ID, &item.Revision, &item.State, &item.PublicID, &item.Reason, &item.Candidate, &item.AppealStatus, &item.AppealResolution, &item.CanAppeal); err != nil {
+			if err := rows.Scan(&item.ID, &item.Revision, &item.State, &item.PublicID, &item.Reason, &item.Candidate, &item.AppealStatus, &item.AppealResolution, &item.CanApprove, &item.CanAppeal); err != nil {
 				return nil, err
 			}
 			items = append(items, item)

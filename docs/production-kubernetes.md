@@ -113,19 +113,17 @@ application uses the database Service DNS name and requires `verify-full`.
 ```bash
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=root \
   --file="$PROD/bootstrap-roles.sql"
-cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
-  --file=apps/backend/migrations/001.sql
-cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
-  --file=apps/backend/migrations/002-accounts.sql
-cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
-  --file=apps/backend/migrations/003-agreements.sql
-cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
-  --file=apps/backend/migrations/004-recovery.sql \
-  --file=apps/backend/migrations/005-moderation.sql
-cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
-  --file="$PROD/grant-runtime.sql"
-kubectl --context "$CTX" -n "$NS" rollout status deployment/backend --timeout=180s
-kubectl --context "$CTX" -n "$NS" rollout status deployment/web --timeout=180s
+(
+  set -e
+  for migration in apps/backend/migrations/00[1-9]*.sql; do
+    cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
+      --file="$migration"
+  done
+  cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
+    --file="$PROD/grant-runtime.sql"
+  kubectl --context "$CTX" -n "$NS" rollout status deployment/backend --timeout=180s
+  kubectl --context "$CTX" -n "$NS" rollout status deployment/web --timeout=180s
+)
 ```
 
 The migration role owns the catalog schema and can manage its objects. The

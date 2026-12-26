@@ -9,6 +9,7 @@ type Submission = {
   state: string;
   publicId: string;
   reason: string;
+  canApprove: boolean;
   canAppeal: boolean;
   appealStatus: string;
   appealResolution: string;
@@ -138,7 +139,8 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
         send(event, `moderation/submissions/${item.id}`, { action: submitter?.value, revision: item.revision });
       }}>
         <Reason />
-        {item.state === "pending" && <><button value="approve" disabled={action.busy}>Approve</button><button value="reject" disabled={action.busy}>Reject</button></>}
+        {item.canApprove && <button value="approve" disabled={action.busy}>Approve</button>}
+        {item.state === "pending" && <button value="reject" disabled={action.busy}>Reject</button>}
         {item.publicId && <button value="unpublish" disabled={action.busy}>Unpublish</button>}
       </form>}
     </>}</PagedList>

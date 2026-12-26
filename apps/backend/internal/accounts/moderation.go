@@ -22,6 +22,9 @@ func (s *Service) moderationRoutes(mux *http.ServeMux) {
 	s.route(mux, "GET", "/submissions", s.listSubmissions(false))
 	s.route(mux, "GET", "/moderation/submissions", s.listSubmissions(true))
 	s.route(mux, "GET", "/moderation/reports", s.listReports)
+	s.route(mux, "GET", "/moderation/appeals", s.listAppeals)
+	s.route(mux, "POST", "/submissions/{id}/appeal", s.appealSubmission)
+	s.route(mux, "POST", "/moderation/appeals/{id}", s.resolveAppeal)
 	s.route(mux, "POST", "/submissions", s.submitTheme(false))
 	s.route(mux, "PUT", "/submissions/{id}", s.submitTheme(true))
 	s.route(mux, "POST", "/moderation/submissions/{id}", s.reviewTheme)
@@ -34,10 +37,6 @@ func moderator(u user) bool { return u.role == "moderator" || u.role == "admin" 
 
 func (s *Service) submitTheme(edit bool) action {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
-		// Public user submissions require the abuse-control rollout.
-		if s.production {
-			return nil, notFound
-		}
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || mediaType != "application/json" {
 			return nil, badRequest
@@ -52,6 +51,14 @@ func (s *Service) submitTheme(edit bool) action {
 		}
 		if err := themecontract.ValidatePortable(data); err != nil {
 			return nil, failure{400, "Invalid theme: " + err.Error()}
+		}
+		var theme themes.Theme
+		if err := json.Unmarshal(data, &theme); err != nil {
+			return nil, badRequest
+		}
+		data, err = themes.EncodePortable(theme)
+		if err != nil {
+			return nil, failure{400, "The canonical theme exceeds portable download limits."}
 		}
 		var id string
 		_, err = s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
@@ -81,12 +88,14 @@ func (s *Service) submitTheme(edit bool) action {
 }
 
 type submissionView struct {
-	ID        string          `json:"id"`
-	Revision  string          `json:"revision"`
-	State     string          `json:"state"`
-	PublicID  string          `json:"publicId"`
-	Reason    string          `json:"reason"`
-	Candidate json.RawMessage `json:"candidate"`
+	ID               string          `json:"id"`
+	Revision         string          `json:"revision"`
+	State            string          `json:"state"`
+	PublicID         string          `json:"publicId"`
+	Reason           string          `json:"reason"`
+	AppealStatus     string          `json:"appealStatus"`
+	AppealResolution string          `json:"appealResolution"`
+	Candidate        json.RawMessage `json:"candidate"`
 }
 
 func moderationID(value string) (int64, error) {
@@ -125,9 +134,12 @@ func (s *Service) listSubmissions(staff bool) action {
 			return nil, forbidden
 		}
 		// Return small pages because each validated portable document can be 256 KiB.
-		rows, err := tx.QueryContext(ctx, `SELECT id::STRING,revision::STRING,state,
-			coalesce(public_id::STRING,''),reason,candidate FROM shop_theme_submissions
-			WHERE id>$1 AND ($2 OR owner_id=$3) ORDER BY id LIMIT 10`, after, staff, u.id)
+		rows, err := tx.QueryContext(ctx, `SELECT s.id::STRING,s.revision::STRING,s.state,
+			coalesce(s.public_id::STRING,''),s.reason,s.candidate,
+			CASE WHEN a.id IS NULL THEN '' WHEN a.resolution IS NULL THEN 'open' ELSE 'resolved' END,
+			coalesce(a.resolution,'') FROM shop_theme_submissions s
+			LEFT JOIN shop_moderation_appeals a ON a.submission_id=s.id AND a.revision=s.revision
+			WHERE s.id>$1 AND ($2 OR s.owner_id=$3) ORDER BY s.id LIMIT 10`, after, staff, u.id)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +147,7 @@ func (s *Service) listSubmissions(staff bool) action {
 		items := []submissionView{}
 		for rows.Next() {
 			var item submissionView
-			if err := rows.Scan(&item.ID, &item.Revision, &item.State, &item.PublicID, &item.Reason, &item.Candidate); err != nil {
+			if err := rows.Scan(&item.ID, &item.Revision, &item.State, &item.PublicID, &item.Reason, &item.Candidate, &item.AppealStatus, &item.AppealResolution); err != nil {
 				return nil, err
 			}
 			items = append(items, item)
@@ -235,6 +247,9 @@ func publishCandidate(ctx context.Context, tx *sql.Tx, candidate []byte, publicI
 	var theme themes.Theme
 	if err := json.Unmarshal(candidate, &theme); err != nil {
 		return publicID, err
+	}
+	if _, err := themes.EncodePortable(theme); err != nil {
+		return publicID, failure{400, "The candidate cannot be downloaded as a portable theme."}
 	}
 	args := []any{theme.Name, theme.Site, theme.Author, theme.Description, theme.Version, theme.Rules}
 	if publicID.Valid {

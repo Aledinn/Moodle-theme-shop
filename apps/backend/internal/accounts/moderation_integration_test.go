@@ -146,6 +146,16 @@ func TestModerationWorkflow(t *testing.T) {
 	request("PUT", private, author, string(fixture), 200)
 	request("POST", decision, staff, `{"action":"approve","revision":"1","reason":"Stale"}`, 409)
 	request("POST", decision, staff, `{"action":"reject","revision":"3","reason":"Needs revision"}`, 204)
+	request("POST", private+"/appeal", other, `{"revision":"4","reason":"Not mine"}`, 404)
+	request("POST", private+"/appeal", author, `{"revision":"4","reason":"Please reconsider"}`, 204)
+	var appeals []appealView
+	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/appeals", staff, "", 200)), &appeals); err != nil || len(appeals) != 1 {
+		t.Fatalf("expected one appeal: %v (%v)", appeals, err)
+	}
+	request("POST", "/api/account/moderation/appeals/"+appeals[0].ID, staff, `{"reason":"Rejection upheld"}`, 204)
+	if !strings.Contains(request("GET", submissions, author, "", 200), "Rejection upheld") {
+		t.Fatal("submitter did not receive appeal decision")
+	}
 	if after := request("GET", download, "", "", 200); after != before {
 		t.Fatal("rejected draft changed public download")
 	}
@@ -156,7 +166,8 @@ func TestModerationWorkflow(t *testing.T) {
 	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil || len(reports) != 1 {
 		t.Fatalf("expected one report: %v (%v)", reports, err)
 	}
-	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff, `{"reason":"Reviewed"}`, 204)
+	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff, `{"action":"resolve","reason":"Reviewed"}`, 204)
+	request("POST", report, other, `{"reason":"A new concern"}`, 204)
 	request("POST", decision, staff, `{"action":"unpublish","revision":"4","reason":"Removed"}`, 204)
 	request("GET", download, "", "", 404)
 	request("GET", "/themes/"+publicID, "", "", 404)

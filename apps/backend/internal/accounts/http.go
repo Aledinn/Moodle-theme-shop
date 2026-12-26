@@ -58,7 +58,7 @@ func (s *Service) Handler(catalog http.Handler) http.Handler {
 	s.route(mux, "DELETE", "/passkeys/{id}", s.removePasskey)
 	s.route(mux, "DELETE", "/sessions/{id}", s.revokeSession)
 	s.route(mux, "DELETE", "/settings", s.deleteAccount)
-	if s.web != nil {
+	if s.web != nil && !s.production {
 		s.moderationRoutes(mux)
 	}
 	mux.Handle(apiPrefix+"/", http.NotFoundHandler())

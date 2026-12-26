@@ -249,7 +249,7 @@ export function Account() {
           </section>}
           <p>Signed in as <strong>{profile.nickname}</strong></p>
           {state?.submissions && <Submissions canSubmit={profile.agreementCurrent} />}
-          {(profile.role === "admin" || profile.role === "moderator") &&
+          {state?.submissions && (profile.role === "admin" || profile.role === "moderator") &&
             <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />}
           <button type="button" disabled={busy} onClick={() => void perform(
             signOut, "Signed out.",

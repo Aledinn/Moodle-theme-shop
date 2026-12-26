@@ -9,8 +9,11 @@ type Submission = {
   state: string;
   publicId: string;
   reason: string;
+  appealStatus: string;
+  appealResolution: string;
   candidate: { name: string };
 };
+type Appeal = { id: string; submissionId: string; reason: string };
 type Report = { id: string; themeId: string; reason: string };
 
 type Run = (task: () => Promise<unknown>) => Promise<void>;
@@ -93,8 +96,16 @@ export function Submissions({ canSubmit }: { canSubmit: boolean }) {
       <p>{item.state}{item.reason && ` · ${item.reason}`}</p>
       {item.publicId && <a href={`/themes/${item.publicId}`}>View published theme</a>}
       {canSubmit && <ThemeUpload id={item.id} run={action.run} disabled={action.busy} />}
+      {item.appealStatus === "open" && <p>Review requested.</p>}
+      {item.appealStatus === "resolved" && <p>Review decision: {item.appealResolution}</p>}
+      {!item.appealStatus && ["rejected", "unpublished"].includes(item.state) && <form onSubmit={(event) => {
+        event.preventDefault();
+        const reason = new FormData(event.currentTarget).get("reason");
+        void action.run(() => accountRequest(`submissions/${item.id}/appeal`, "POST", { reason, revision: item.revision }));
+      }}>
+        <Reason /><button disabled={action.busy}>Request review</button>
+      </form>}
     </>}</PagedList>
-    <p>To request a review of a moderation decision, use the contact details in the <a href="/content-rules">content rules</a>.</p>
   </section>;
 }
 
@@ -119,6 +130,7 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
     <h3>Submission review</h3>
     <PagedList<Submission> path="moderation/submissions" version={action.version}>{(item) => <>
       <h4>{item.candidate.name}</h4>
+      <p>Submission {item.id}</p>
       <p>{item.state}{item.reason && ` · ${item.reason}`}</p>
       <details><summary>Inspect submitted JSON</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(item.candidate, null, 2)}</pre></details>
       {(item.state === "pending" || item.publicId) && <form onSubmit={(event) => {
@@ -134,8 +146,20 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
     <PagedList<Report> path="moderation/reports" version={action.version}>{(item) => <>
       {item.themeId ? <a href={`/themes/${item.themeId}`}>Reported theme {item.themeId}</a> : <p>Theme removed</p>}
       <p>{item.reason}</p>
-      <form onSubmit={(event) => send(event, `moderation/reports/${item.id}`)}>
-        <Reason /><button disabled={action.busy}>Resolve report</button>
+      <form onSubmit={(event) => {
+        const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+        send(event, `moderation/reports/${item.id}`, { action: submitter?.value });
+      }}>
+        <Reason /><button value="resolve" disabled={action.busy}>Resolve report</button>
+        {item.themeId && <button value="unpublish" disabled={action.busy}>Unpublish reported theme</button>}
+      </form>
+    </>}</PagedList>
+    <h3>Review requests</h3>
+    <PagedList<Appeal> path="moderation/appeals" version={action.version}>{(item) => <>
+      <p>Submission {item.submissionId}</p>
+      <p>{item.reason}</p>
+      <form onSubmit={(event) => send(event, `moderation/appeals/${item.id}`)}>
+        <Reason /><button disabled={action.busy}>Record review decision</button>
       </form>
     </>}</PagedList>
     <h3>Account moderation</h3>

@@ -200,6 +200,7 @@ Banning revokes existing sessions and in-flight recovery and sign-in challenges.
 An expiring ban allows a fresh sign-in after the recorded time. Moderation
 decisions and reasons are recorded transactionally. Account deletion clears
 account references in the moderation records, while approved themes remain
-in the catalog until removed. Use the operator review contact listed in the
-Content Rules to request reconsideration. Configure that contact and finish
-the public abuse-control rollout before enabling public submissions or reports.
+in the catalog until removed. Submitters can request reconsideration for a rejection or an unpublish action
+through their submissions list. Moderators record a response visible to the
+submitter. Configure the separate operator contact for signed-out or banned
+users and finish the public abuse-control rollout before enabling public intake.

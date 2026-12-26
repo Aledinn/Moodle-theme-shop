@@ -20,9 +20,11 @@ CREATE TABLE IF NOT EXISTS shop_theme_reports (
     reason TEXT NOT NULL,
     resolution TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (theme_id, reporter_id),
     INDEX (resolution, id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS shop_theme_reports_open_reporter
+    ON shop_theme_reports (theme_id, reporter_id) WHERE resolution IS NULL;
 
 CREATE TABLE IF NOT EXISTS shop_moderation_audit (
     id INT8 PRIMARY KEY DEFAULT unique_rowid(),
@@ -34,3 +36,14 @@ CREATE TABLE IF NOT EXISTS shop_moderation_audit (
 );
 
 ALTER TABLE shop_accounts ADD COLUMN IF NOT EXISTS banned_until TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS shop_moderation_appeals (
+    id INT8 PRIMARY KEY DEFAULT unique_rowid(),
+    submission_id INT8 NOT NULL REFERENCES shop_theme_submissions(id) ON DELETE CASCADE,
+    revision INT8 NOT NULL,
+    reason TEXT NOT NULL,
+    resolution TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (submission_id, revision),
+    INDEX (resolution, id)
+);

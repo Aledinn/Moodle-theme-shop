@@ -3,15 +3,12 @@ package themes
 import (
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-
-	"moodle-theme-shop-backend/internal/themecontract"
 )
 
 const DefaultPageSize = 20
@@ -148,19 +145,7 @@ func (h *Handler) HandleAPITheme(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, theme)
 		return
 	}
-	// Explicit projection prevents database/API fields from entering portable files.
-	portable := struct {
-		Name        string          `json:"name"`
-		Site        string          `json:"site"`
-		Author      string          `json:"author"`
-		Description string          `json:"description"`
-		Version     string          `json:"version"`
-		Rules       json.RawMessage `json:"rules"`
-	}{theme.Name, theme.Site, theme.Author, theme.Description, theme.Version, theme.Rules}
-	data, err := json.Marshal(portable)
-	if err == nil {
-		err = themecontract.ValidatePortable(data)
-	}
+	data, err := EncodePortable(theme)
 	if err != nil {
 		slog.Error("invalid portable theme")
 		apiError(w, 500, "invalid_theme", "stored theme cannot be downloaded as a portable theme")

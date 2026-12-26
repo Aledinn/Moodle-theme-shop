@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -20,9 +21,6 @@ func requestReason(r *http.Request) (string, error) {
 }
 
 func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, error) {
-	if s.production {
-		return nil, notFound
-	}
 	id, err := moderationID(r.PathValue("id"))
 	if err != nil {
 		return nil, err
@@ -40,7 +38,7 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 			return notFound
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports (theme_id,reporter_id,reason)
-			VALUES ($1,$2,$3) ON CONFLICT (theme_id,reporter_id) DO NOTHING`, id, u.id, reason)
+			VALUES ($1,$2,$3) ON CONFLICT (theme_id,reporter_id) WHERE resolution IS NULL DO NOTHING`, id, u.id, reason)
 		return err
 	})
 	return nil, err
@@ -92,21 +90,57 @@ func (s *Service) resolveReport(_ http.ResponseWriter, r *http.Request) (any, er
 	if err != nil {
 		return nil, err
 	}
-	reason, err := requestReason(r)
+	var input struct {
+		Action string `json:"action"`
+		Reason string `json:"reason"`
+	}
+	if err := readJSON(r, &input); err != nil {
+		return nil, err
+	}
+	reason, err := checkReason(input.Reason)
 	if err != nil {
 		return nil, err
+	}
+	if input.Action != "resolve" && input.Action != "unpublish" {
+		return nil, badRequest
 	}
 	_, err = s.mutate(r, true, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
 		if !moderator(u) {
 			return forbidden
 		}
-		var updated string
+		var themeID sql.NullInt64
 		err := tx.QueryRowContext(ctx, `UPDATE shop_theme_reports SET resolution=$1
-			WHERE id=$2 AND resolution IS NULL RETURNING id::STRING`, reason, id).Scan(&updated)
+			WHERE id=$2 AND resolution IS NULL RETURNING theme_id`, reason, id).Scan(&themeID)
 		if err != nil {
 			return missing(err, notFound)
 		}
-		return moderationAudit(ctx, tx, u.id, "resolve-theme-report", updated, reason)
+		if input.Action == "unpublish" {
+			if !themeID.Valid {
+				return reviewConflict
+			}
+			var owner sql.NullString
+			err := tx.QueryRowContext(ctx, `SELECT owner_id FROM shop_theme_submissions
+				WHERE public_id=$1 FOR UPDATE`, themeID.Int64).Scan(&owner)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			if owner.Valid && owner.String == u.id {
+				return forbidden
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE shop_theme_submissions
+				SET state='unpublished',public_id=NULL,reason=$2,revision=revision+1,updated_at=now()
+				WHERE public_id=$1`, themeID.Int64, reason); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM themes WHERE id=$1`, themeID.Int64); err != nil {
+				return err
+			}
+			if err := moderationAudit(ctx, tx, u.id, "unpublish-reported-theme",
+				strconv.FormatInt(themeID.Int64, 10), reason); err != nil {
+				return err
+			}
+		}
+		return moderationAudit(ctx, tx, u.id, "resolve-theme-report", r.PathValue("id"), reason)
 	})
 	return nil, err
 }

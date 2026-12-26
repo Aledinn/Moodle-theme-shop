@@ -293,6 +293,57 @@ try {
   const legacy = compose(["exec", "-T", "web", "sh", "-c",
     "wget -S -O /dev/null --post-data='{}' http://backend:8080/themes 2>&1 || true"]);
   assert.match(legacy, /HTTP\/1\.1 403/);
+  const submitter = await browser.newPage({ viewport: { width: 320, height: 800 } });
+  const staffPage = await browser.newPage();
+  for (const [page, name] of [[submitter, "ThemeSubmitter"], [staffPage, "ThemeModerator"]]) {
+    await client(page);
+    await page.goto(`${origin}/account`);
+    await fillAndSign(page, name, "Create account");
+    await page.getByText("Signed in as").waitFor();
+  }
+  sql("UPDATE shop_accounts SET role='moderator' WHERE nickname='ThemeModerator'");
+  const fixture = fileURLToPath(new URL("../../../contracts/theme/fixtures/valid/no-rules.json", import.meta.url));
+  await submitter.getByLabel("Theme JSON", { exact: true }).setInputFiles(fixture);
+  await submitter.getByRole("button", { name: "Submit for review" }).click();
+  await submitter.getByLabel("Replacement theme JSON").waitFor();
+  assert.ok(await submitter.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  await staffPage.reload();
+  const review = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Approve", exact: true }) });
+  await staffPage.getByRole("button", { name: "Confirm passkey" }).click();
+  await staffPage.getByText("Saved.", { exact: true }).waitFor();
+  await review.getByLabel("Reason").fill("Browser moderation check");
+  await review.getByRole("button", { name: "Approve", exact: true }).click();
+  await staffPage.getByRole("button", { name: "Unpublish", exact: true }).waitFor();
+
+  await submitter.reload();
+  await submitter.getByRole("link", { name: "View published theme" }).click();
+  await submitter.getByRole("button", { name: "Report this theme" }).click();
+  await submitter.getByLabel("Reason").fill("Browser theme report");
+  await submitter.getByRole("button", { name: "Send report" }).click();
+  await submitter.getByText("Saved.", { exact: true }).waitFor();
+
+  await staffPage.reload();
+  const report = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Unpublish reported theme" }) });
+  await report.getByLabel("Reason").fill("Removing reported theme");
+  await report.getByRole("button", { name: "Unpublish reported theme" }).click();
+  await staffPage.getByText("Saved.", { exact: true }).waitFor();
+  await submitter.reload();
+  await submitter.getByRole("heading", { name: "Theme unavailable" }).waitFor();
+
+  await submitter.goto(`${origin}/account`);
+  let appeal = submitter.locator("form").filter({ has: submitter.getByRole("button", { name: "Request review" }) });
+  await appeal.getByLabel("Reason").fill("Please reconsider");
+  await appeal.getByRole("button", { name: "Request review" }).click();
+  await submitter.getByText("Review requested.").waitFor();
+  await staffPage.reload();
+  appeal = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Record review decision" }) });
+  await appeal.getByLabel("Reason").fill("Removal upheld");
+  await appeal.getByRole("button", { name: "Record review decision" }).click();
+  await staffPage.getByText("Saved.", { exact: true }).waitFor();
+  await submitter.reload();
+  await submitter.getByText("Review decision: Removal upheld").waitFor();
+
   console.log("Virtual passkey registration, authentication, settings and rejection checks passed.");
 } finally {
   await browser.close();

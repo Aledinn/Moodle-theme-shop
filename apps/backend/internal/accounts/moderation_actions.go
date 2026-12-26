@@ -30,15 +30,13 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	_, err = s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM themes WHERE id=$1)`, id).Scan(&exists); err != nil {
-			return err
+		var revision int64
+		if err := tx.QueryRowContext(ctx, `SELECT publication_revision FROM themes WHERE id=$1`, id).Scan(&revision); err != nil {
+			return missing(err, notFound)
 		}
-		if !exists {
-			return notFound
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports (theme_id,reporter_id,reason)
-			VALUES ($1,$2,$3) ON CONFLICT (theme_id,reporter_id) WHERE resolution IS NULL DO NOTHING`, id, u.id, reason)
+		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports (theme_id,reporter_id,reason,publication_revision)
+			VALUES ($1,$2,$3,$4) ON CONFLICT (theme_id,publication_revision,reporter_id) WHERE resolution IS NULL DO NOTHING`,
+			id, u.id, reason, revision)
 		return err
 	})
 	return nil, err
@@ -48,6 +46,7 @@ type reportView struct {
 	ID      string `json:"id"`
 	ThemeID string `json:"themeId"`
 	Reason  string `json:"reason"`
+	Current bool   `json:"current"`
 }
 
 func (s *Service) listReports(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -68,8 +67,10 @@ func (s *Service) listReports(_ http.ResponseWriter, r *http.Request) (any, erro
 	if !moderator(u) {
 		return nil, forbidden
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id::STRING,coalesce(theme_id::STRING,''),reason
-		FROM shop_theme_reports WHERE resolution IS NULL AND id>$1 ORDER BY id LIMIT 10`, after)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id::STRING,coalesce(r.theme_id::STRING,''),r.reason,
+		coalesce(t.publication_revision=r.publication_revision,false)
+		FROM shop_theme_reports r LEFT JOIN themes t ON t.id=r.theme_id
+		WHERE r.resolution IS NULL AND r.id>$1 ORDER BY r.id LIMIT 10`, after)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +78,7 @@ func (s *Service) listReports(_ http.ResponseWriter, r *http.Request) (any, erro
 	items := []reportView{}
 	for rows.Next() {
 		var item reportView
-		if err := rows.Scan(&item.ID, &item.ThemeID, &item.Reason); err != nil {
+		if err := rows.Scan(&item.ID, &item.ThemeID, &item.Reason, &item.Current); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -109,8 +110,9 @@ func (s *Service) resolveReport(_ http.ResponseWriter, r *http.Request) (any, er
 			return forbidden
 		}
 		var themeID sql.NullInt64
+		var revision int64
 		err := tx.QueryRowContext(ctx, `UPDATE shop_theme_reports SET resolution=$1
-			WHERE id=$2 AND resolution IS NULL RETURNING theme_id`, reason, id).Scan(&themeID)
+			WHERE id=$2 AND resolution IS NULL RETURNING theme_id,publication_revision`, reason, id).Scan(&themeID, &revision)
 		if err != nil {
 			return missing(err, notFound)
 		}
@@ -132,8 +134,10 @@ func (s *Service) resolveReport(_ http.ResponseWriter, r *http.Request) (any, er
 				WHERE public_id=$1`, themeID.Int64, reason); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM themes WHERE id=$1`, themeID.Int64); err != nil {
-				return err
+			var deleted int64
+			if err := tx.QueryRowContext(ctx, `DELETE FROM themes WHERE id=$1 AND publication_revision=$2 RETURNING id`,
+				themeID.Int64, revision).Scan(&deleted); err != nil {
+				return missing(err, reviewConflict)
 			}
 			if err := moderationAudit(ctx, tx, u.id, "unpublish-reported-theme",
 				strconv.FormatInt(themeID.Int64, 10), reason); err != nil {

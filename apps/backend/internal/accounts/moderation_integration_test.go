@@ -148,6 +148,7 @@ func TestModerationWorkflow(t *testing.T) {
 	request("POST", decision, staff, `{"action":"reject","revision":"3","reason":"Needs revision"}`, 204)
 	request("POST", private+"/appeal", other, `{"revision":"4","reason":"Not mine"}`, 404)
 	request("POST", private+"/appeal", author, `{"revision":"4","reason":"Please reconsider"}`, 204)
+	request("PUT", private, author, string(fixture), 409)
 	var appeals []appealView
 	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/appeals", staff, "", 200)), &appeals); err != nil || len(appeals) != 1 {
 		t.Fatalf("expected one appeal: %v (%v)", appeals, err)
@@ -168,7 +169,18 @@ func TestModerationWorkflow(t *testing.T) {
 	}
 	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff, `{"action":"resolve","reason":"Reviewed"}`, 204)
 	request("POST", report, other, `{"reason":"A new concern"}`, 204)
-	request("POST", decision, staff, `{"action":"unpublish","revision":"4","reason":"Removed"}`, 204)
+	request("PUT", private, author, string(fixture), 200)
+	if !strings.Contains(request("GET", submissions, author, "", 200), "Rejection upheld") {
+		t.Fatal("resubmitting hid previous appeal decision")
+	}
+	request("POST", decision, staff, `{"action":"approve","revision":"5","reason":"Replacement reviewed"}`, 204)
+	request("POST", report, other, `{"reason":"Concern about replacement"}`, 204)
+	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil || len(reports) != 2 || reports[0].Current || !reports[1].Current {
+		t.Fatalf("expected old and current reports: %v (%v)", reports, err)
+	}
+	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff,
+		`{"action":"unpublish","reason":"Historical report"}`, 409)
+	request("POST", decision, staff, `{"action":"unpublish","revision":"6","reason":"Removed"}`, 204)
 	request("GET", download, "", "", 404)
 	request("GET", "/themes/"+publicID, "", "", 404)
 	request("POST", "/api/account/moderation/accounts/author", staff, `{"action":"ban","hours":1,"reason":"Repeated violations"}`, 204)

@@ -75,6 +75,17 @@ func (s *Service) submitTheme(edit bool) action {
 				if err != nil {
 					return err
 				}
+				var openAppeal bool
+				err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_moderation_appeals
+					WHERE submission_id=$1 AND resolution IS NULL)
+					FROM shop_theme_submissions WHERE id=$1 AND owner_id=$2 FOR UPDATE`, key, u.id).
+					Scan(&openAppeal)
+				if err != nil {
+					return missing(err, notFound)
+				}
+				if openAppeal {
+					return failure{409, "Wait for the appeal decision before uploading a replacement."}
+				}
 				err = tx.QueryRowContext(ctx, `UPDATE shop_theme_submissions
 					SET candidate=$1::JSONB, revision=revision+1, state='pending', reason='', updated_at=now()
 					WHERE id=$2 AND owner_id=$3 RETURNING id::STRING`, string(data), key, u.id).Scan(&id)
@@ -93,6 +104,7 @@ type submissionView struct {
 	State            string          `json:"state"`
 	PublicID         string          `json:"publicId"`
 	Reason           string          `json:"reason"`
+	CanAppeal        bool            `json:"canAppeal"`
 	AppealStatus     string          `json:"appealStatus"`
 	AppealResolution string          `json:"appealResolution"`
 	Candidate        json.RawMessage `json:"candidate"`
@@ -137,8 +149,12 @@ func (s *Service) listSubmissions(staff bool) action {
 		rows, err := tx.QueryContext(ctx, `SELECT s.id::STRING,s.revision::STRING,s.state,
 			coalesce(s.public_id::STRING,''),s.reason,s.candidate,
 			CASE WHEN a.id IS NULL THEN '' WHEN a.resolution IS NULL THEN 'open' ELSE 'resolved' END,
-			coalesce(a.resolution,'') FROM shop_theme_submissions s
-			LEFT JOIN shop_moderation_appeals a ON a.submission_id=s.id AND a.revision=s.revision
+			coalesce(a.resolution,''), s.state IN ('rejected','unpublished') AND
+			(a.id IS NULL OR (a.resolution IS NOT NULL AND a.revision != s.revision)) FROM shop_theme_submissions s
+			LEFT JOIN LATERAL (
+				SELECT id,revision,resolution FROM shop_moderation_appeals WHERE submission_id=s.id
+				ORDER BY (resolution IS NULL) DESC, revision DESC LIMIT 1
+			) a ON true
 			WHERE s.id>$1 AND ($2 OR s.owner_id=$3) ORDER BY s.id LIMIT 10`, after, staff, u.id)
 		if err != nil {
 			return nil, err
@@ -147,7 +163,7 @@ func (s *Service) listSubmissions(staff bool) action {
 		items := []submissionView{}
 		for rows.Next() {
 			var item submissionView
-			if err := rows.Scan(&item.ID, &item.Revision, &item.State, &item.PublicID, &item.Reason, &item.Candidate, &item.AppealStatus, &item.AppealResolution); err != nil {
+			if err := rows.Scan(&item.ID, &item.Revision, &item.State, &item.PublicID, &item.Reason, &item.Candidate, &item.AppealStatus, &item.AppealResolution, &item.CanAppeal); err != nil {
 				return nil, err
 			}
 			items = append(items, item)
@@ -254,7 +270,7 @@ func publishCandidate(ctx context.Context, tx *sql.Tx, candidate []byte, publicI
 	args := []any{theme.Name, theme.Site, theme.Author, theme.Description, theme.Version, theme.Rules}
 	if publicID.Valid {
 		_, err := tx.ExecContext(ctx, `UPDATE themes SET name=$1,site=$2,author=$3,description=$4,
-			version=$5,rules=$6::JSONB WHERE id=$7`, append(args, publicID.Int64)...)
+			version=$5,rules=$6::JSONB,publication_revision=publication_revision+1 WHERE id=$7`, append(args, publicID.Int64)...)
 		return publicID, err
 	}
 	err := tx.QueryRowContext(ctx, `INSERT INTO themes (name,site,author,description,version,rules)

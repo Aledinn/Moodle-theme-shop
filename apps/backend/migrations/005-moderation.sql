@@ -13,10 +13,13 @@ CREATE TABLE IF NOT EXISTS shop_theme_submissions (
     INDEX (state, id)
 );
 
+ALTER TABLE themes ADD COLUMN IF NOT EXISTS publication_revision INT8 NOT NULL DEFAULT 1;
+
 CREATE TABLE IF NOT EXISTS shop_theme_reports (
     id INT8 PRIMARY KEY DEFAULT unique_rowid(),
     theme_id INT8 REFERENCES themes(id) ON DELETE SET NULL,
     reporter_id TEXT REFERENCES shop_accounts(id) ON DELETE SET NULL,
+    publication_revision INT8 NOT NULL,
     reason TEXT NOT NULL,
     resolution TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -24,7 +27,7 @@ CREATE TABLE IF NOT EXISTS shop_theme_reports (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS shop_theme_reports_open_reporter
-    ON shop_theme_reports (theme_id, reporter_id) WHERE resolution IS NULL;
+    ON shop_theme_reports (theme_id, publication_revision, reporter_id) WHERE resolution IS NULL;
 
 CREATE TABLE IF NOT EXISTS shop_moderation_audit (
     id INT8 PRIMARY KEY DEFAULT unique_rowid(),

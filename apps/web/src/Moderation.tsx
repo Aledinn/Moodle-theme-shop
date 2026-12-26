@@ -9,12 +9,13 @@ type Submission = {
   state: string;
   publicId: string;
   reason: string;
+  canAppeal: boolean;
   appealStatus: string;
   appealResolution: string;
   candidate: { name: string };
 };
 type Appeal = { id: string; submissionId: string; reason: string };
-type Report = { id: string; themeId: string; reason: string };
+type Report = { id: string; themeId: string; reason: string; current: boolean };
 
 type Run = (task: () => Promise<unknown>) => Promise<void>;
 
@@ -95,10 +96,10 @@ export function Submissions({ canSubmit }: { canSubmit: boolean }) {
       <h3>{item.candidate.name}</h3>
       <p>{item.state}{item.reason && ` · ${item.reason}`}</p>
       {item.publicId && <a href={`/themes/${item.publicId}`}>View published theme</a>}
-      {canSubmit && <ThemeUpload id={item.id} run={action.run} disabled={action.busy} />}
+      {canSubmit && item.appealStatus !== "open" && <ThemeUpload id={item.id} run={action.run} disabled={action.busy} />}
       {item.appealStatus === "open" && <p>Review requested.</p>}
       {item.appealStatus === "resolved" && <p>Review decision: {item.appealResolution}</p>}
-      {!item.appealStatus && ["rejected", "unpublished"].includes(item.state) && <form onSubmit={(event) => {
+      {item.canAppeal && <form onSubmit={(event) => {
         event.preventDefault();
         const reason = new FormData(event.currentTarget).get("reason");
         void action.run(() => accountRequest(`submissions/${item.id}/appeal`, "POST", { reason, revision: item.revision }));
@@ -151,7 +152,8 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
         send(event, `moderation/reports/${item.id}`, { action: submitter?.value });
       }}>
         <Reason /><button value="resolve" disabled={action.busy}>Resolve report</button>
-        {item.themeId && <button value="unpublish" disabled={action.busy}>Unpublish reported theme</button>}
+        {item.themeId && !item.current && <p>This report refers to an earlier revision.</p>}
+        {item.current && <button value="unpublish" disabled={action.busy}>Unpublish reported theme</button>}
       </form>
     </>}</PagedList>
     <h3>Review requests</h3>

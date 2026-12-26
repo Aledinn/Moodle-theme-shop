@@ -1,3 +1,4 @@
+import { SavedThemes } from "./Engagement";
 import { Moderation, NetworkRestrictions, Submissions } from "./Moderation";
 import { accountRequest } from "./account-request";
 import { LegalLinks, legal } from "./Legal";
@@ -249,6 +250,7 @@ export function Account() {
             <button disabled={busy || !accepted || state?.agreement !== legal.version} onClick={() => void perform(() => accountRequest("agreements", "POST", { agreement: legal.version, accepted }), "Agreements accepted.")}>Accept updated agreements</button>
           </section>}
           <p>Signed in as <strong>{profile.nickname}</strong></p>
+          <SavedThemes />
           {state?.submissions && <Submissions canSubmit={profile.agreementCurrent} />}
           {state?.submissions && (profile.role === "admin" || profile.role === "moderator") &&
             <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />}

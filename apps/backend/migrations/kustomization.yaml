@@ -10,3 +10,4 @@ configMapGenerator:
       - 004-recovery.sql
       - 005-moderation.sql
       - 006-abuse.sql
+      - 007-engagement.sql

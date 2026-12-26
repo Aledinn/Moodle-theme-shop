@@ -90,7 +90,7 @@ func (s *Service) CheckReady(ctx context.Context) error {
 	if s.web == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.banned_until, sub.candidate, report.reason, evidence.content, appeal.reason, a.recovery_email, a.verified_recovery_email, rc.token_hash, rt.ceremony, rl.hits,
+	_, err := s.db.ExecContext(ctx, `SELECT a.id, a.nickname, a.role, a.status, a.banned_until, sub.candidate, report.reason, evidence.content, appeal.reason, likes.theme_id, saved.theme_id, a.recovery_email, a.verified_recovery_email, rc.token_hash, rt.ceremony, rl.hits,
 		p.credential, s.token_hash, s.expires_at, c.ceremony, c.agreement_version, g.version
 		FROM shop_accounts a
 		LEFT JOIN shop_passkeys p ON p.account_id=a.id
@@ -103,7 +103,9 @@ func (s *Service) CheckReady(ctx context.Context) error {
         LEFT JOIN shop_theme_submissions sub ON false
         LEFT JOIN shop_theme_reports report ON false
         LEFT JOIN shop_theme_report_evidence evidence ON false
-        LEFT JOIN shop_moderation_appeals appeal ON false LIMIT 0`)
+        LEFT JOIN shop_moderation_appeals appeal ON false
+        LEFT JOIN shop_theme_likes likes ON false
+        LEFT JOIN shop_saved_themes saved ON false LIMIT 0`)
 	if err != nil || s.abuse == nil {
 		return err
 	}

@@ -204,3 +204,12 @@ in the catalog until removed. Submitters can request reconsideration for a rejec
 through their submissions list. Moderators record a response visible to the
 submitter. Configure the separate operator contact for signed-out or banned
 users and finish the public abuse-control rollout before enabling public intake.
+
+## Catalog likes and private saved themes
+
+A single like per account contributes to the public total. Saved themes
+are returned only to the signed-in owner. Removing a catalog entry (including
+moderator unpublication) removes its likes and saves. Publishing a reviewed
+replacement under the same catalog ID keeps them. Deleting an account
+removes its likes and saves. These records are outside portable JSON and the
+catalog-only backup.

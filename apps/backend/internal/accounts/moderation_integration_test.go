@@ -191,7 +191,14 @@ func TestModerationWorkflow(t *testing.T) {
 	}
 	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff,
 		`{"action":"unpublish","reason":"Historical report"}`, 409)
-	request("POST", decision, staff, `{"action":"unpublish","revision":"6","reason":"Removed"}`, 204)
+	request("PUT", private, author, string(fixture), 200)
+	request("POST", decision, staff, `{"action":"reject","revision":"7","reason":"Replacement rejected"}`, 204)
+	request("POST", private+"/appeal", author, `{"revision":"8","reason":"Review rejected replacement"}`, 204)
+	request("POST", decision, staff, `{"action":"unpublish","revision":"8","reason":"Removed"}`, 204)
+	if !strings.Contains(request("GET", submissions, author, "", 200), "Superseded by unpublication") {
+		t.Fatal("unpublishing did not supersede the appeal of the earlier decision")
+	}
+	request("POST", private+"/appeal", author, `{"revision":"9","reason":"Review unpublication"}`, 204)
 	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil ||
 		len(reports) != 2 || reports[0].Current || reports[0].ThemeID != "" || !strings.Contains(string(reports[0].Evidence), "rules") {
 		t.Fatalf("removed theme report lost its evidence: %v (%v)", reports, err)

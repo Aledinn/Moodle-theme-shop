@@ -103,3 +103,23 @@ func (s *Service) resolveAppeal(_ http.ResponseWriter, r *http.Request) (any, er
 	})
 	return nil, err
 }
+
+func supersedeSubmissionAppeal(ctx context.Context, tx *sql.Tx, id int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE shop_moderation_appeals
+		SET resolution='Superseded by unpublication. You can request review of the new decision.'
+		WHERE submission_id=$1 AND resolution IS NULL`, id)
+	return err
+}
+
+func supersedePublishedAppeal(ctx context.Context, tx *sql.Tx, publicID int64) error {
+	var submissionID int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM shop_theme_submissions
+		WHERE public_id=$1 FOR UPDATE`, publicID).Scan(&submissionID)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return supersedeSubmissionAppeal(ctx, tx, submissionID)
+}

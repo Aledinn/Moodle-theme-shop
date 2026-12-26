@@ -244,6 +244,9 @@ func (s *Service) reviewTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 			if !publicID.Valid {
 				return reviewConflict
 			}
+			if err := supersedeSubmissionAppeal(ctx, tx, id); err != nil {
+				return err
+			}
 			_, err = tx.ExecContext(ctx, `DELETE FROM themes WHERE id=$1`, publicID.Int64)
 			publicID = sql.NullInt64{}
 			state = "unpublished"

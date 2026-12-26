@@ -62,3 +62,6 @@ CREATE TABLE IF NOT EXISTS shop_moderation_appeals (
     UNIQUE (submission_id, revision),
     INDEX (resolution, id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS shop_moderation_appeals_one_open
+    ON shop_moderation_appeals (submission_id) WHERE resolution IS NULL;

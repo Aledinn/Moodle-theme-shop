@@ -150,6 +150,9 @@ func (s *Service) resolveReport(_ http.ResponseWriter, r *http.Request) (any, er
 			if !themeID.Valid {
 				return reviewConflict
 			}
+			if err := supersedePublishedAppeal(ctx, tx, themeID.Int64); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE shop_theme_submissions
 				SET state='unpublished',public_id=NULL,reason=$2,revision=revision+1,updated_at=now()
 				WHERE public_id=$1`, themeID.Int64, reason); err != nil {

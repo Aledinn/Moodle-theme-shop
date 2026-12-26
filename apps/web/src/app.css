@@ -471,6 +471,15 @@
   justify-content: space-between;
 }
 
+.masthead,
+.masthead__nav {
+  flex-wrap: wrap;
+}
+
+.masthead__nav {
+  min-width: 0;
+}
+
 .masthead .theme-preference {
   align-self: center;
   margin: 0.5rem 0 0.5rem 1rem;

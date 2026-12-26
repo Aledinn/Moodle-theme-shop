@@ -61,7 +61,7 @@ try {
   await page.getByText(theme.description, { exact: true }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: ".cache/issue-4-details.png", fullPage: true });
-  for (const width of [320, 1448]) {
+  for (const width of [320, 781, 850, 900, 1081, 1321, 1448]) {
     const appearance = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: "dark" });
     await appearance.goto(`${origin}/?preview=design`);
     const appearancePicker = appearance.getByLabel("Appearance");

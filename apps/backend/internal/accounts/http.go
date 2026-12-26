@@ -61,6 +61,9 @@ func (s *Service) Handler(catalog http.Handler) http.Handler {
 	if s.web != nil && !s.production {
 		s.moderationRoutes(mux)
 	}
+	if s.web != nil && s.abuse != nil {
+		s.route(mux, "PUT", "/moderation/network-restrictions", s.restrictNetwork)
+	}
 	mux.Handle(apiPrefix+"/", http.NotFoundHandler())
 	if s.production || s.web != nil {
 		mux.HandleFunc("POST /themes", func(w http.ResponseWriter, r *http.Request) {
@@ -85,11 +88,25 @@ func (s *Service) route(mux *http.ServeMux, method, path string, run action) {
 			err = failure{403, "Request must come from the shop."}
 		default:
 			limit := int64(64 << 10)
+			if s.abuse != nil {
+				limit = s.abuse.bodyBytes
+			}
 			if path == "/submissions" || path == "/submissions/{id}" {
 				limit = themecontract.MaxBytes
+				if s.abuse != nil {
+					limit = s.abuse.uploadBytes
+				}
+			}
+			if method != "GET" && r.ContentLength > limit {
+				err = failure{413, "Request body exceeds the allowed size."}
+				break
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
-			result, err = run(w, r)
+			if method == "GET" || path == "/logout" {
+				result, err = run(w, r)
+			} else {
+				result, err = s.protectWrite(w, r, path, run)
+			}
 		}
 		if err != nil {
 			var f failure

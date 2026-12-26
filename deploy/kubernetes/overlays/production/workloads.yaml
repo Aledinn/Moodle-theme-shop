@@ -61,6 +61,7 @@ spec:
           envFrom:
             - configMapRef: {name: api-config}
             - secretRef: {name: shop-recovery-smtp, optional: true}
+            - secretRef: {name: shop-abuse-key, optional: true}
           volumeMounts:
             - {name: app-tls, mountPath: /var/run/shop-db, readOnly: true}
       volumes:

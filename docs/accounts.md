@@ -216,7 +216,7 @@ catalog-only backup.
 
 ## Comments
 
-Comments are plain text. Comments posted in an account's first 24 hours await
+Local comments require active [abuse controls](abuse-controls.md). Comments are plain text. Comments posted in an account's first 24 hours await
 moderation. Authors can see their own pending comments. Editing does not bypass
 a pending review. Removing a comment clears its public text. Moderators may
 remove reported comments after confirming their identity with a passkey. A

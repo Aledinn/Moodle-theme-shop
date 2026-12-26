@@ -21,8 +21,6 @@ CREATE TABLE IF NOT EXISTS shop_comment_reports (
     reason TEXT NOT NULL,
     body TEXT NOT NULL,
     resolution TEXT,
+    UNIQUE (comment_id, revision, reporter_id),
     INDEX (resolution, id)
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS shop_comment_reports_open_reporter
-    ON shop_comment_reports (comment_id, revision, reporter_id) WHERE resolution IS NULL;

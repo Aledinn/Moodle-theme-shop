@@ -40,7 +40,7 @@ func (s *Service) reportComment(_ http.ResponseWriter, r *http.Request) (any, er
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO shop_comment_reports (comment_id,reporter_id,revision,reason,body)
 			VALUES ($1,$2,$3::INT8,$4,$5)
-			ON CONFLICT (comment_id,revision,reporter_id) WHERE resolution IS NULL DO NOTHING`,
+			ON CONFLICT (comment_id,revision,reporter_id) DO NOTHING`,
 			id, u.id, revision, reason, body)
 		return err
 	})

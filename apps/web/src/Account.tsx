@@ -256,7 +256,7 @@ export function Account() {
           {state?.submissions && (profile.role === "admin" || profile.role === "moderator") &&
             <>
               <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />
-              <CommentModeration />
+              {state.abuseControls && <CommentModeration />}
             </>}
           {state?.abuseControls && (profile.role === "admin" || profile.role === "moderator") &&
             <NetworkRestrictions verify={() => ceremony("verify")} />}

@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,13 @@ func TestThemeComments(t *testing.T) {
 	db := moderationDB(t)
 	s, err := New(db, "http://localhost:5173", false, true)
 	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHOP_ABUSE_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("SHOP_LIMIT_COMMUNITY_NEW_ACCOUNT", "100")
+	t.Setenv("SHOP_LIMIT_COMMUNITY_ACCOUNT", "100")
+	t.Setenv("SHOP_LIMIT_COMMUNITY_IP", "100")
+	if err := s.ConfigureAbuse(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO themes (id,name,site,author,description,version)
@@ -86,6 +94,15 @@ func TestThemeComments(t *testing.T) {
 	if err := json.Unmarshal([]byte(request("GET", "moderation/comment-reports", staff, "", 200)), &reports); err != nil ||
 		len(reports) != 1 || !reports[0].Current {
 		t.Fatalf("expected one current report: %+v (%v)", reports, err)
+	}
+	request("POST", "moderation/comment-reports/"+reports[0].ID, staff, `{"action":"resolve","reason":"Reviewed"}`, 204)
+	request("POST", "comments/"+id+"/report", other, `{"reason":"Retry after dismissal","revision":"2"}`, 204)
+	if result := request("GET", "moderation/comment-reports", staff, "", 200); strings.TrimSpace(result) != "[]" {
+		t.Fatalf("late retry reopened a resolved report: %s", result)
+	}
+	request("POST", "comments/"+id+"/report", staff, `{"reason":"Separate report","revision":"2"}`, 204)
+	if err := json.Unmarshal([]byte(request("GET", "moderation/comment-reports", staff, "", 200)), &reports); err != nil || len(reports) != 1 {
+		t.Fatalf("expected separate report: %v (%v)", reports, err)
 	}
 	request("POST", "moderation/comment-reports/"+reports[0].ID, staff, `{"action":"hide","reason":"Removed"}`, 204)
 	if got := load(collection, ""); len(got.Items) != 0 {

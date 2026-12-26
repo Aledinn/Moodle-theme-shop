@@ -1,12 +1,15 @@
 package accounts
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,6 +30,8 @@ type abusePolicy struct {
 }
 
 type abuseControls struct {
+	now                    func() time.Time
+	logoutConcurrent       chan struct{}
 	bodyBytes, uploadBytes int64
 	key                    []byte
 	proxies                []netip.Prefix
@@ -50,7 +55,7 @@ func (s *Service) ConfigureAbuse() error {
 	if err != nil || len(key) != 32 {
 		return errors.New("SHOP_ABUSE_KEY must be a base64-encoded 32-byte secret")
 	}
-	c := &abuseControls{key: key, policies: make(map[string]abusePolicy)}
+	c := &abuseControls{key: key, now: time.Now, logoutConcurrent: make(chan struct{}, 4), policies: make(map[string]abusePolicy)}
 	if rawProxies != "" {
 		for _, value := range strings.Split(rawProxies, ",") {
 			prefix, err := netip.ParsePrefix(strings.TrimSpace(value))
@@ -84,6 +89,7 @@ func (s *Service) ConfigureAbuse() error {
 		{"upload", 120, 12, 6, 2},
 		{"community", 360, 24, 12, 3},
 		{"write", 600, 40, 20, 6},
+		{"logout", 600, 60, 10, 10},
 	} {
 		configured := defaults
 		for _, bound := range []struct {
@@ -135,6 +141,8 @@ func abuseBodyLimit(name string, maximum int64) (int64, error) {
 
 func abuseClass(path string) string {
 	switch path {
+	case "/logout":
+		return "logout"
 	case "/register/begin", "/register/finish":
 		return "register"
 	case "/login/begin", "/login/finish", "/verify/begin", "/verify/finish",
@@ -193,9 +201,17 @@ func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path stri
 	if c == nil {
 		return run(w, r)
 	}
+	policy := c.policies[abuseClass(path)]
+	concurrent := c.concurrent
+	if policy.name == "logout" {
+		if s.cookieHash(r, "session") == nil {
+			return run(w, r)
+		}
+		concurrent = c.logoutConcurrent
+	}
 	select {
-	case c.concurrent <- struct{}{}:
-		defer func() { <-c.concurrent }()
+	case concurrent <- struct{}{}:
+		defer func() { <-concurrent }()
 	default:
 		w.Header().Set("Retry-After", "1")
 		return nil, abuseDenied
@@ -204,10 +220,14 @@ func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path stri
 	if err != nil {
 		return nil, abuseUnavailable
 	}
-	bucket := time.Now().Truncate(abuseWindow)
-	policy := c.policies[abuseClass(path)]
+	target, err := s.abuseTarget(r, path)
+	if err != nil {
+		return nil, err
+	}
+	now := c.now()
+	bucket := now.Truncate(abuseWindow)
 	for attempt := 0; attempt < 4; attempt++ {
-		err = s.chargeAbuse(r, policy, peer, bucket)
+		err = s.chargeAbuse(r, policy, peer, bucket, target)
 		var dbErr *pq.Error
 		if !errors.As(err, &dbErr) || dbErr.Code != "40001" || r.Context().Err() != nil {
 			break
@@ -215,7 +235,7 @@ func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path stri
 	}
 	if err != nil {
 		if errors.Is(err, abuseDenied) {
-			retry := int(time.Until(bucket.Add(abuseWindow)).Seconds()) + 1
+			retry := int(bucket.Add(abuseWindow).Sub(now).Seconds()) + 1
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, retry)))
 			return nil, abuseDenied
 		}
@@ -224,7 +244,66 @@ func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path stri
 	return run(w, r)
 }
 
-func (s *Service) chargeAbuse(r *http.Request, policy abusePolicy, peer netip.Addr, bucket time.Time) error {
+type abuseTarget struct {
+	kind     string
+	key      []byte
+	nickname string
+}
+
+func (s *Service) abuseTarget(r *http.Request, path string) (abuseTarget, error) {
+	switch path {
+	case "/login/begin":
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				return abuseTarget{}, failure{413, "Request body exceeds the allowed size."}
+			}
+			return abuseTarget{}, badRequest
+		}
+		r.Body = io.NopCloser(bytes.NewReader(data))
+		var input nicknameInput
+		if json.Unmarshal(data, &input) != nil || !nicknameRule.MatchString(input.Nickname) {
+			return abuseTarget{}, nil
+		}
+		return abuseTarget{kind: "nickname", nickname: strings.ToLower(input.Nickname)}, nil
+	case "/login/finish":
+		return abuseTarget{kind: "challenge", key: s.cookieHash(r, "login")}, nil
+	default:
+		return abuseTarget{kind: "session", key: s.cookieHash(r, "session")}, nil
+	}
+}
+
+func (t abuseTarget) identify(r *http.Request, tx *sql.Tx) (string, bool, error) {
+	const fresh = `a.created_at>now()-INTERVAL '24 hours'`
+	var row *sql.Row
+	switch {
+	case t.kind == "nickname":
+		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_accounts a WHERE nickname_key=$1`, t.nickname)
+	case t.kind == "challenge" && t.key != nil:
+		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_challenges c
+			JOIN shop_accounts a ON a.id=c.account_id
+			WHERE c.token_hash=$1 AND c.purpose='login' AND c.expires_at>now()`, t.key)
+	case t.kind == "session" && t.key != nil:
+		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_sessions s
+			JOIN shop_accounts a ON a.id=s.account_id
+			WHERE s.token_hash=$1 AND s.expires_at>now()`, t.key)
+	default:
+		return "", false, nil
+	}
+	var id string
+	var newAccount bool
+	err := row.Scan(&id, &newAccount)
+	if errors.Is(err, sql.ErrNoRows) {
+		if t.kind == "nickname" {
+			return "unknown:" + t.nickname, true, nil
+		}
+		return "", false, nil
+	}
+	return id, newAccount, err
+}
+
+func (s *Service) chargeAbuse(r *http.Request, policy abusePolicy, peer netip.Addr, bucket time.Time, target abuseTarget) error {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -246,28 +325,26 @@ func (s *Service) chargeAbuse(r *http.Request, policy abusePolicy, peer netip.Ad
 	// Include the bucket in address counter identifiers to prevent linkage
 	// across time windows. Restrictions use a distinct, expiring identifier.
 	ip := peer.String()
-	var restricted bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_ip_restrictions
-		WHERE subject=$1 AND expires_at>now())`, s.abuse.digest("restriction", ip)).Scan(&restricted); err != nil {
-		return err
-	}
-	if restricted {
-		return abuseDenied
+	if policy.name != "logout" {
+		var restricted bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_ip_restrictions
+			WHERE subject=$1 AND expires_at>now())`, s.abuse.digest("restriction", ip)).Scan(&restricted); err != nil {
+			return err
+		}
+		if restricted {
+			return abuseDenied
+		}
 	}
 	windowIP := s.abuse.digest("ip:"+strconv.FormatInt(bucket.Unix(), 10), ip)
 	if err := charge("ip", windowIP, policy.peer); err != nil {
 		return err
 	}
-	if token := s.cookieHash(r, "session"); policy.account != 0 && token != nil {
-		var accountID string
-		var newAccount bool
-		err := tx.QueryRowContext(ctx, `SELECT a.id, a.created_at>now()-INTERVAL '24 hours'
-			FROM shop_sessions s JOIN shop_accounts a ON a.id=s.account_id
-			WHERE s.token_hash=$1 AND s.expires_at>now()`, token).Scan(&accountID, &newAccount)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if policy.account != 0 {
+		accountID, newAccount, err := target.identify(r, tx)
+		if err != nil {
 			return err
 		}
-		if err == nil {
+		if accountID != "" {
 			limit := policy.account
 			if newAccount {
 				limit = min(limit, policy.newAccount)

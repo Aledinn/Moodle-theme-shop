@@ -102,7 +102,7 @@ func (s *Service) route(mux *http.ServeMux, method, path string, run action) {
 				break
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
-			if method == "GET" || path == "/logout" {
+			if method == "GET" {
 				result, err = run(w, r)
 			} else {
 				result, err = s.protectWrite(w, r, path, run)

@@ -31,9 +31,11 @@ during its first 24 hours. Limits can be changed with
 | Upload | 120 | 12 | 6 | 2 |
 | Community | 360 | 24 | 12 | 3 |
 | Write | 600 | 40 | 20 | 6 |
+| Logout | 600 | 60 | 10 | 10 |
 
 The backend takes at most 16 concurrent protected writes per replica
-(`SHOP_WRITE_CONCURRENCY`). The production gateway additionally limits account
+(`SHOP_WRITE_CONCURRENCY`). Sign-out uses a separate pool of four and remains
+available during moderator address restrictions. The production gateway additionally limits account
 connections to 24 per client and 128 per gateway. The account body cap is
 64 KiB (`SHOP_ACCOUNT_BODY_BYTES`), and the upload cap is 256 KiB
 (`SHOP_UPLOAD_BODY_BYTES`). Operators may lower those caps. Existing recovery
@@ -53,8 +55,8 @@ Addresses and account identifiers are keyed and scoped to the current
 window. Address restrictions use a separate keyed identifier that is deleted
 on expiry by the TTL job. Rotate the key across replicas as one deployment.
 Existing address restrictions need to be reapplied after rotation. Account
-records do not retain address histories. Count 429 responses using the
-aggregate HTTP status metric. Addresses and request content are excluded
+records do not retain address histories. Count backend 429 responses using the aggregate HTTP status metric. The gateway
+emits fixed-field `gateway-throttle` events for rejects generated at ingress. Addresses and request content are excluded
 from telemetry labels and standard access logs.
 
 ## Verification

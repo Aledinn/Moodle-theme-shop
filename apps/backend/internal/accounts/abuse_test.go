@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAbuseTrustsOnlyConfiguredProxies(t *testing.T) {
@@ -45,6 +46,7 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 	t.Setenv("SHOP_ABUSE_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	t.Setenv("SHOP_LIMIT_AUTH_GLOBAL", "4")
 	t.Setenv("SHOP_LIMIT_AUTH_IP", "2")
+	t.Setenv("SHOP_LIMIT_AUTH_NEW_ACCOUNT", "1")
 	t.Setenv("SHOP_LIMIT_WRITE_NEW_ACCOUNT", "1")
 	token := randomID(32)
 	for _, statement := range []struct {
@@ -58,6 +60,7 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	clock := time.Now().Truncate(time.Minute).Add(15 * time.Second)
 	var instances [2]*Service
 	for i := range instances {
 		s, err := New(db, "http://localhost:5173", false, true)
@@ -67,12 +70,13 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 		if err := s.ConfigureAbuse(); err != nil {
 			t.Fatal(err)
 		}
+		s.abuse.now = func() time.Time { return clock }
 		instances[i] = s
 	}
 
-	allow := func(replica int, path, peer, spoof, cookie string, want int) {
+	allow := func(replica int, path, peer, spoof, cookie string, want int, body ...string) {
 		t.Helper()
-		r := httptest.NewRequest("POST", path, nil)
+		r := httptest.NewRequest("POST", path, strings.NewReader(strings.Join(body, "")))
 		r.RemoteAddr = peer
 		r.Header.Set("X-Shop-Client-IP", spoof)
 		r.Header.Set("X-Forwarded-For", spoof)
@@ -100,6 +104,9 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 	allow(0, "/login/begin", "192.0.2.4:8000", "", "", 429)
 	allow(0, "/nickname", "192.0.2.1:8000", "", token, 200)
 	allow(1, "/nickname", "192.0.2.2:8000", "", token, 429)
+	clock = clock.Add(time.Minute)
+	allow(0, "/login/begin", "192.0.2.1:8000", "", "", 200, `{"nickname":"NEW_ACCOUNT"}`)
+	allow(1, "/login/begin", "192.0.2.2:8000", "", "", 429, `{"nickname":"new_account"}`)
 	allow(1, "/recover/email", "192.0.2.1:8000", "", "", 200)
 	allow(0, "/recover/begin", "192.0.2.1:8000", "", "", 200)
 
@@ -109,6 +116,7 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	allow(0, "/submissions", "192.0.2.2:8000", "198.51.100.10", "", 429)
+	allow(1, "/logout", "192.0.2.2:8000", "", token, 200)
 	if _, err := db.ExecContext(t.Context(), "UPDATE shop_ip_restrictions SET expires_at=now()-INTERVAL '1 second'"); err != nil {
 		t.Fatal(err)
 	}

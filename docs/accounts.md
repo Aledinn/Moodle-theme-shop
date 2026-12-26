@@ -146,15 +146,14 @@ email), all agreement, passkey, recovery credential and session records, and
 any pending challenges for that account in one transaction. The nickname can be reused. An account marked
 banned cannot authenticate or self-delete through the panel. Operators
 handling deletion requests for banned accounts must follow the shop's operator
-process when it is defined in #39 and #41.
+process in the Content Rules.
 
-This schema has no owned uploads, comments or moderation history. All current
-themes are curated rows without account linkage. Deletion leaves those themes
-and their portable author text in place. The legacy anonymous upload path is
-limited to the account-disabled development profile and is disabled in
-production. [#41](https://github.com/Aledinn/Moodle-theme-shop/issues/41) must
-define what happens to owned submissions and the minimum moderation records
-that survive deletion before storing either.
+Deletion removes account links from submissions, reports and audit records.
+Submission content, staff-only evidence snapshots and moderation reasons are
+retained for moderation history. Published themes and their portable author
+text remain in the catalog until removed. Avoid adding personal information
+to free-text moderation reasons. The legacy anonymous upload path is limited
+to account-disabled development.
 
 The [catalog backup](database-recovery.md) exports only the existing themes
 table, including theme authors as supplied in those records. It never contains
@@ -175,3 +174,33 @@ confirm identity. If available, add a credential from a second authenticator,
 then confirm sign-in using that credential. Remove the test account and verify
 the original passkey can no longer sign in. Browser CI uses a virtual
 authenticator and does not verify operating-system or hardware prompts.
+
+## Theme moderation
+
+In local account-enabled development, sign in and accept the current shop
+agreements before submitting a portable theme file. Edits create a new candidate
+and leave the previously approved revision available until a moderator approves
+a replacement or unpublishes the theme. Rejection reasons are visible only to
+the submitter and moderators. Unpublishing removes the public catalog row and
+invalidates its download URL. Existing catalog rows remain operator-curated
+with no account ownership inferred from the portable author metadata.
+
+Bootstrap the first admin through the operator's database connection after
+that account has enrolled a passkey. Verify the intended account ID and
+nickname in `shop_accounts` out of band. In an isolated operator transaction,
+check there is no existing admin, set `role='admin'` on that active account
+by its exact ID, and revoke its sessions. Record the bootstrap in the operator
+change log. The admin must sign in again and confirm a passkey before granting
+roles or taking sensitive actions. Staff cannot review their own submissions.
+Moderators can restrict members. Only admins can manage moderator accounts and
+assign elevated roles. Administrators are managed through the operator process.
+
+Banning revokes existing sessions and in-flight recovery and sign-in challenges.
+An expiring ban allows a fresh sign-in after the recorded time. Moderation
+decisions and reasons are recorded transactionally. Staff-only reports retain
+one evidence snapshot per reported publication revision after removal. Account deletion clears
+account references in the moderation records, while approved themes remain
+in the catalog until removed. Submitters can request reconsideration for a rejection or an unpublish action
+through their submissions list. Moderators record a response visible to the
+submitter. Configure the separate operator contact for signed-out or banned
+users and finish the public abuse-control rollout before enabling public intake.

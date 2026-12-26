@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"time"
 
+	"moodle-theme-shop-backend/internal/themecontract"
+
 	"github.com/lib/pq"
 )
 
@@ -56,6 +58,9 @@ func (s *Service) Handler(catalog http.Handler) http.Handler {
 	s.route(mux, "DELETE", "/passkeys/{id}", s.removePasskey)
 	s.route(mux, "DELETE", "/sessions/{id}", s.revokeSession)
 	s.route(mux, "DELETE", "/settings", s.deleteAccount)
+	if s.web != nil && !s.production {
+		s.moderationRoutes(mux)
+	}
 	mux.Handle(apiPrefix+"/", http.NotFoundHandler())
 	if s.production || s.web != nil {
 		mux.HandleFunc("POST /themes", func(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +84,11 @@ func (s *Service) route(mux *http.ServeMux, method, path string, run action) {
 		case method != "GET" && !s.sameOrigin(r):
 			err = failure{403, "Request must come from the shop."}
 		default:
-			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+			limit := int64(64 << 10)
+			if path == "/submissions" || path == "/submissions/{id}" {
+				limit = themecontract.MaxBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			result, err = run(w, r)
 		}
 		if err != nil {

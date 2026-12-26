@@ -14,6 +14,7 @@ export interface ThemeRule {
 
 export interface Theme extends ThemeSummary {
   rules: ThemeRule[];
+  publicationRevision?: string;
 }
 
 export interface ThemePage {
@@ -57,6 +58,8 @@ function page(value: unknown): value is ThemePage {
 function theme(value: unknown): value is Theme {
   return (
     summary(value) &&
+    (!("publicationRevision" in value) ||
+      (typeof value.publicationRevision === "string" && /^[1-9][0-9]*$/.test(value.publicationRevision))) &&
     "rules" in value &&
     Array.isArray(value.rules) &&
     value.rules.every(

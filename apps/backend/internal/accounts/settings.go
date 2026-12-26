@@ -89,7 +89,7 @@ func (s *Service) authenticated(r *http.Request, tx *sql.Tx, lock bool) (user, s
 	query := `SELECT a.id, a.nickname, a.role, coalesce(a.verified_recovery_email,''), s.id,
 		s.verified_at > now() - $2::INTERVAL
 		FROM shop_accounts a JOIN shop_sessions s ON a.id=s.account_id
-		WHERE s.token_hash=$1 AND s.expires_at > now() AND a.status='active'
+		WHERE s.token_hash=$1 AND s.expires_at > now() AND (a.status='active' OR a.banned_until <= now())
 		AND a.role IN ('member','moderator','admin')`
 	if lock {
 		query += " FOR UPDATE OF a"
@@ -102,11 +102,12 @@ func (s *Service) authenticated(r *http.Request, tx *sql.Tx, lock bool) (user, s
 func (s *Service) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	result := struct {
 		Enabled       bool     `json:"enabled"`
+		Submissions   bool     `json:"submissions"`
 		Registration  bool     `json:"registration"`
 		RecoveryEmail bool     `json:"recoveryEmailAvailable"`
 		Profile       *profile `json:"profile"`
 		Agreement     string   `json:"agreement"`
-	}{Enabled: s.web != nil, Registration: s.registration, RecoveryEmail: s.mail != nil, Agreement: agreementVersion}
+	}{Enabled: s.web != nil, Submissions: s.web != nil && !s.production, Registration: s.registration, RecoveryEmail: s.mail != nil, Agreement: agreementVersion}
 	if !result.Enabled || s.cookieHash(r, "session") == nil {
 		return result, nil
 	}

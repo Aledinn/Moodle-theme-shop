@@ -227,7 +227,7 @@ func (s *Service) issueEmailRecovery(ctx context.Context, nickname string) (mail
 	var id string
 	job := mailJob{purpose: "email", proof: randomID(32)}
 	err = tx.QueryRowContext(ctx, `SELECT id,verified_recovery_email FROM shop_accounts WHERE nickname_key=$1
-		AND status='active' AND verified_recovery_email IS NOT NULL FOR UPDATE`, nickname).Scan(&id, &job.address)
+		AND (status='active' OR banned_until <= now()) AND verified_recovery_email IS NOT NULL FOR UPDATE`, nickname).Scan(&id, &job.address)
 	if err != nil {
 		return mailJob{}, missing(err, nil)
 	}
@@ -265,7 +265,7 @@ func (s *Service) beginRecovery(w http.ResponseWriter, r *http.Request) (any, er
 	}
 	hash := tokenHash(strings.TrimSpace(input.Proof))
 	err = tx.QueryRowContext(ctx, `SELECT a.id,a.nickname FROM shop_accounts a `+match+
-		` WHERE a.nickname_key=$1 AND t.token_hash=$2 AND a.status='active' FOR UPDATE OF a`,
+		` WHERE a.nickname_key=$1 AND t.token_hash=$2 AND (a.status='active' OR a.banned_until <= now()) FOR UPDATE OF a`,
 		key, hash).Scan(&u.id, &u.nickname)
 	if err != nil {
 		return nil, missing(err, invalidRecovery)
@@ -316,7 +316,7 @@ func (s *Service) finishRecovery(w http.ResponseWriter, r *http.Request) (any, e
 	var u user
 	err = tx.QueryRowContext(ctx, `SELECT a.id,a.nickname FROM shop_accounts a JOIN shop_recovery_tokens t
 		ON a.id=t.account_id WHERE t.token_hash=$1 AND t.purpose='enroll' AND t.expires_at>now()
-		AND a.status='active' FOR UPDATE OF a`, hash).Scan(&u.id, &u.nickname)
+		AND (a.status='active' OR a.banned_until <= now()) FOR UPDATE OF a`, hash).Scan(&u.id, &u.nickname)
 	if err != nil {
 		return nil, missing(err, invalidRecovery)
 	}

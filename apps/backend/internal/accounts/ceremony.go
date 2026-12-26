@@ -61,7 +61,7 @@ func (s *Service) begin(purpose string) action {
 				pending.user = user{id: randomID(64), nickname: input.Nickname}
 			} else {
 				err = tx.QueryRowContext(ctx, `SELECT id, nickname FROM shop_accounts
-					WHERE nickname_key=$1 AND status='active' FOR UPDATE`, strings.ToLower(input.Nickname)).
+					WHERE nickname_key=$1 AND (status='active' OR banned_until <= now()) FOR UPDATE`, strings.ToLower(input.Nickname)).
 					Scan(&pending.user.id, &pending.user.nickname)
 				if err != nil {
 					return nil, missing(err, invalidPasskey)
@@ -175,7 +175,7 @@ func (s *Service) finish(purpose string) action {
 			}
 		case "login":
 			err = tx.QueryRowContext(ctx, `SELECT nickname FROM shop_accounts
-				WHERE id=$1 AND status='active' AND role IN ('member','moderator','admin') FOR UPDATE`, u.id).Scan(&u.nickname)
+				WHERE id=$1 AND (status='active' OR banned_until <= now()) AND role IN ('member','moderator','admin') FOR UPDATE`, u.id).Scan(&u.nickname)
 			if err != nil {
 				return nil, missing(err, invalidPasskey)
 			}

@@ -340,6 +340,16 @@ try {
   await submitter.goto(`${origin}/account`);
   const saved = submitter.locator("section").filter({ has: submitter.getByRole("heading", { name: "Saved themes" }) });
   await saved.getByRole("link").click();
+  await submitter.getByRole("textbox", { name: "Comment", exact: true }).fill("<b>plain text</b>");
+  await submitter.getByRole("button", { name: "Post comment" }).click();
+  await submitter.getByText("Awaiting review", { exact: false }).waitFor();
+  await staffPage.reload();
+  const commentReview = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Approve comment" }) });
+  await commentReview.getByLabel("Reason").fill("Reviewed plain text");
+  await commentReview.getByRole("button", { name: "Approve comment" }).click();
+  await visitor.reload();
+  await visitor.getByText("<b>plain text</b>", { exact: true }).waitFor();
+  assert.equal(await visitor.locator(".comment-body b").count(), 0);
   await submitter.getByRole("button", { name: "Report this theme" }).click();
   await submitter.getByLabel("Reason").fill("Browser theme report");
   await submitter.getByRole("button", { name: "Send report" }).click();

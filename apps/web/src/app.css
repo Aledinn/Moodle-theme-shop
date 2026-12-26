@@ -413,3 +413,8 @@
 .account-recovery-codes {
   overflow-wrap: anywhere;
 }
+
+.comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

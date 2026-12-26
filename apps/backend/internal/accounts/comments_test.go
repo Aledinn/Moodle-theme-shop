@@ -1,0 +1,126 @@
+package accounts
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"moodle-theme-shop-backend/internal/themes"
+)
+
+func TestThemeComments(t *testing.T) {
+	db := moderationDB(t)
+	s, err := New(db, "http://localhost:5173", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO themes (id,name,site,author,description,version)
+		VALUES (0,'Curated','moodle.example.org','fixture','','1')`); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(name, role string) string {
+		t.Helper()
+		token := randomID(32)
+		if _, err := db.ExecContext(t.Context(), "INSERT INTO shop_accounts (id,nickname,role) VALUES ($1,$1,$2)", name, role); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO shop_sessions (id,account_id,token_hash,expires_at)
+			VALUES ($1,$1,$2,now()+INTERVAL '1 hour')`, name, tokenHash(token)); err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	owner, other, staff := seed("commenter", "member"), seed("reader", "member"), seed("reviewer", "moderator")
+	router := s.Handler(themes.NewRouter(themes.NewCockroachStore(db)))
+	request := func(method, path, token, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/account/"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", s.origin)
+		if token != "" {
+			r.AddCookie(&http.Cookie{Name: "shop-session", Value: token})
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, w.Code, status, w.Body)
+		}
+		return w.Body.String()
+	}
+	const collection = "themes/0/comments"
+	type page struct {
+		Items []commentView `json:"items"`
+		Next  *string       `json:"nextCursor"`
+	}
+	load := func(path, token string) page {
+		t.Helper()
+		var result page
+		if err := json.Unmarshal([]byte(request("GET", path, token, "", 200)), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	const original = `{"body":"<b>literal markup</b>","requestKey":"00000000-0000-0000-0000-000000000001"}`
+	request("POST", collection, "", original, 401)
+	request("POST", collection, owner, original, 204)
+	request("POST", collection, owner, original, 204)
+	if got := load(collection, ""); len(got.Items) != 0 {
+		t.Fatalf("public API exposed pending comments: %+v", got)
+	}
+	got := load(collection, owner)
+	if len(got.Items) != 1 || got.Items[0].State != "pending" || got.Items[0].Body != "<b>literal markup</b>" {
+		t.Fatalf("pending comment was duplicated or changed: %+v", got)
+	}
+	id := got.Items[0].ID
+	request("PUT", "comments/"+id, other, `{"body":"Someone else's edit","revision":"1"}`, 404)
+	request("POST", "moderation/comments/"+id, staff, `{"action":"approve","reason":"Checked","revision":"1"}`, 204)
+	if got := load(collection, ""); len(got.Items) != 1 || got.Items[0].Nickname != "commenter" {
+		t.Fatalf("approval did not publish the comment: %+v", got)
+	}
+	request("POST", "comments/"+id+"/report", other, `{"reason":"Please review","revision":"2"}`, 204)
+	request("POST", "comments/"+id+"/report", other, `{"reason":"Duplicate","revision":"2"}`, 204)
+	var reports []commentModerationView
+	if err := json.Unmarshal([]byte(request("GET", "moderation/comment-reports", staff, "", 200)), &reports); err != nil ||
+		len(reports) != 1 || !reports[0].Current {
+		t.Fatalf("expected one current report: %+v (%v)", reports, err)
+	}
+	request("POST", "moderation/comment-reports/"+reports[0].ID, staff, `{"action":"hide","reason":"Removed"}`, 204)
+	if got := load(collection, ""); len(got.Items) != 0 {
+		t.Fatalf("public API exposed hidden comments: %+v", got)
+	}
+
+	if _, err := db.ExecContext(t.Context(), "UPDATE shop_accounts SET created_at=now()-INTERVAL '2 days' WHERE id='commenter'"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 2; i <= 12; i++ {
+		request("POST", collection, owner, fmt.Sprintf(`{"body":"Comment %d","requestKey":"00000000-0000-0000-0000-%012d"}`, i, i), 204)
+	}
+	first := load(collection, "")
+	if len(first.Items) != 10 || first.Next == nil {
+		t.Fatalf("expected a full page and cursor: %+v", first)
+	}
+	last := load(collection+"?after="+*first.Next, "")
+	if len(last.Items) != 1 || last.Next != nil {
+		t.Fatalf("expected final page: %+v", last)
+	}
+	edit := last.Items[0]
+	request("PUT", "comments/"+edit.ID, owner, `{"body":"Edited","revision":"1"}`, 204)
+	last = load(collection+"?after="+*first.Next, "")
+	if last.Items[0].Edited == nil || last.Items[0].Body != "Edited" {
+		t.Fatalf("updated comment lacks edit information: %+v", last)
+	}
+	request("DELETE", "comments/"+edit.ID, owner, "", 204)
+	request("DELETE", "comments/"+edit.ID, owner, "", 204)
+	if _, err := db.ExecContext(t.Context(), "UPDATE shop_accounts SET status='banned' WHERE id='commenter'"); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", collection, owner, original, 401)
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM themes WHERE id=0"); err != nil {
+		t.Fatal(err)
+	}
+	request("GET", collection, "", "", 404)
+	request("POST", collection, other, original, 404)
+}

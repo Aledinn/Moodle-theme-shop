@@ -20,7 +20,7 @@ type Report = { id: string; themeId: string; reason: string; current: boolean; e
 
 type Run = (task: () => Promise<unknown>) => Promise<void>;
 
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -42,11 +42,11 @@ function useAction() {
   return { busy, error, notice, version, run };
 }
 
-function ActionStatus({ error, notice, busy }: ReturnType<typeof useAction>) {
+export function ActionStatus({ error, notice, busy }: ReturnType<typeof useAction>) {
   return <>{error && <p role="alert">{error}</p>}{(busy || notice) && <p role="status">{busy ? "Working…" : notice}</p>}</>;
 }
 
-function PagedList<T extends { id: string }>({ path, version, children }: {
+export function PagedList<T extends { id: string }>({ path, version, children }: {
   path: string; version: number; children: (item: T) => ReactNode;
 }) {
   const [after, setAfter] = useState("");
@@ -110,7 +110,7 @@ export function Submissions({ canSubmit }: { canSubmit: boolean }) {
   </section>;
 }
 
-function Reason() {
+export function Reason() {
   return <label>Reason <textarea name="reason" maxLength={1000} required /></label>;
 }
 

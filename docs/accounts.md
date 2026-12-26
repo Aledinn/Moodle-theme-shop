@@ -213,3 +213,17 @@ moderator unpublication) removes its likes and saves. Publishing a reviewed
 replacement under the same catalog ID keeps them. Deleting an account
 removes its likes and saves. These records are outside portable JSON and the
 catalog-only backup.
+
+## Comments
+
+Comments are plain text. Comments posted in an account's first 24 hours await
+moderation. Authors can see their own pending comments. Editing does not bypass
+a pending review. Removing a comment clears its public text. Moderators may
+remove reported comments after confirming their identity with a passkey. A
+report records the revision that was reported, and a report about an older
+revision cannot remove a newer one. Moderation decisions record a reason.
+
+Account deletion removes comment attribution and displays surviving public
+comments as “Deleted account.” Pending comments remain private to moderation.
+Removing the catalog entry removes its comments and reports. The production
+community routes stay disabled until publication and abuse policy are enabled.

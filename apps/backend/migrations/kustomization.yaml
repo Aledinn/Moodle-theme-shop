@@ -11,3 +11,4 @@ configMapGenerator:
       - 005-moderation.sql
       - 006-abuse.sql
       - 007-engagement.sql
+      - 008-comments.sql

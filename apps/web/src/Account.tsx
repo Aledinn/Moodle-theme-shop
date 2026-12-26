@@ -1,3 +1,4 @@
+import { CommentModeration } from "./Comments";
 import { SavedThemes } from "./Engagement";
 import { Moderation, NetworkRestrictions, Submissions } from "./Moderation";
 import { accountRequest } from "./account-request";
@@ -253,7 +254,10 @@ export function Account() {
           <SavedThemes />
           {state?.submissions && <Submissions canSubmit={profile.agreementCurrent} />}
           {state?.submissions && (profile.role === "admin" || profile.role === "moderator") &&
-            <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />}
+            <>
+              <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />
+              <CommentModeration />
+            </>}
           {state?.abuseControls && (profile.role === "admin" || profile.role === "moderator") &&
             <NetworkRestrictions verify={() => ceremony("verify")} />}
           <button type="button" disabled={busy} onClick={() => void perform(

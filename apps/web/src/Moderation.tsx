@@ -15,7 +15,7 @@ type Submission = {
   candidate: { name: string };
 };
 type Appeal = { id: string; submissionId: string; reason: string };
-type Report = { id: string; themeId: string; reason: string; current: boolean };
+type Report = { id: string; themeId: string; reason: string; current: boolean; evidence: unknown };
 
 type Run = (task: () => Promise<unknown>) => Promise<void>;
 
@@ -146,6 +146,7 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
     <PagedList<Report> path="moderation/reports" version={action.version}>{(item) => <>
       {item.themeId ? <a href={`/themes/${item.themeId}`}>Reported theme {item.themeId}</a> : <p>Theme removed</p>}
       <p>{item.reason}</p>
+      <details><summary>Inspect reported revision</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(item.evidence, null, 2)}</pre></details>
       <form onSubmit={(event) => {
         const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
         send(event, `moderation/reports/${item.id}`, { action: submitter?.value });

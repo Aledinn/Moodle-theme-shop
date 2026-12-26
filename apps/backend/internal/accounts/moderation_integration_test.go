@@ -192,10 +192,22 @@ func TestModerationWorkflow(t *testing.T) {
 	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff,
 		`{"action":"unpublish","reason":"Historical report"}`, 409)
 	request("POST", decision, staff, `{"action":"unpublish","revision":"6","reason":"Removed"}`, 204)
+	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil ||
+		len(reports) != 2 || reports[0].Current || reports[0].ThemeID != "" || !strings.Contains(string(reports[0].Evidence), "rules") {
+		t.Fatalf("removed theme report lost its evidence: %v (%v)", reports, err)
+	}
 	request("GET", download, "", "", 404)
 	request("GET", "/themes/"+publicID, "", "", 404)
 	request("POST", "/api/account/moderation/accounts/author", staff, `{"action":"ban","hours":1,"reason":"Repeated violations"}`, 204)
 	request("PUT", private, author, string(fixture), 401)
 	request("POST", "/api/account/moderation/accounts/author", staff, `{"action":"unban","reason":"Appeal granted"}`, 204)
 	request("PUT", private, author, string(fixture), 401)
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM shop_accounts WHERE id='author'"); err != nil {
+		t.Fatal(err)
+	}
+	var audited int
+	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM shop_moderation_audit
+		WHERE target='account' AND target_account_id IS NULL`).Scan(&audited); err != nil || audited != 2 {
+		t.Fatalf("account deletion did not clear audit target references: %d (%v)", audited, err)
+	}
 }

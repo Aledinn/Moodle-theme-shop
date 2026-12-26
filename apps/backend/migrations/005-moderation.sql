@@ -15,12 +15,22 @@ CREATE TABLE IF NOT EXISTS shop_theme_submissions (
 
 ALTER TABLE themes ADD COLUMN IF NOT EXISTS publication_revision INT8 NOT NULL DEFAULT 1;
 
+CREATE TABLE IF NOT EXISTS shop_theme_report_evidence (
+    theme_key INT8 NOT NULL,
+    publication_revision INT8 NOT NULL,
+    content JSONB NOT NULL,
+    PRIMARY KEY (theme_key, publication_revision)
+);
+
 CREATE TABLE IF NOT EXISTS shop_theme_reports (
     id INT8 PRIMARY KEY DEFAULT unique_rowid(),
     theme_id INT8 REFERENCES themes(id) ON DELETE SET NULL,
     reporter_id TEXT REFERENCES shop_accounts(id) ON DELETE SET NULL,
     owner_id TEXT REFERENCES shop_accounts(id) ON DELETE SET NULL,
     publication_revision INT8 NOT NULL,
+    evidence_theme_key INT8 NOT NULL,
+    FOREIGN KEY (evidence_theme_key, publication_revision)
+        REFERENCES shop_theme_report_evidence (theme_key, publication_revision),
     reason TEXT NOT NULL,
     resolution TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -35,6 +45,7 @@ CREATE TABLE IF NOT EXISTS shop_moderation_audit (
     actor_id TEXT REFERENCES shop_accounts(id) ON DELETE SET NULL,
     action TEXT NOT NULL,
     target TEXT NOT NULL,
+    target_account_id TEXT REFERENCES shop_accounts(id) ON DELETE SET NULL,
     reason TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

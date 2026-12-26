@@ -146,15 +146,14 @@ email), all agreement, passkey, recovery credential and session records, and
 any pending challenges for that account in one transaction. The nickname can be reused. An account marked
 banned cannot authenticate or self-delete through the panel. Operators
 handling deletion requests for banned accounts must follow the shop's operator
-process when it is defined in #39 and #41.
+process in the Content Rules.
 
-This schema has no owned uploads, comments or moderation history. All current
-themes are curated rows without account linkage. Deletion leaves those themes
-and their portable author text in place. The legacy anonymous upload path is
-limited to the account-disabled development profile and is disabled in
-production. [#41](https://github.com/Aledinn/Moodle-theme-shop/issues/41) must
-define what happens to owned submissions and the minimum moderation records
-that survive deletion before storing either.
+Deletion removes account links from submissions, reports and audit records.
+Submission content, staff-only evidence snapshots and moderation reasons are
+retained for moderation history. Published themes and their portable author
+text remain in the catalog until removed. Avoid adding personal information
+to free-text moderation reasons. The legacy anonymous upload path is limited
+to account-disabled development.
 
 The [catalog backup](database-recovery.md) exports only the existing themes
 table, including theme authors as supplied in those records. It never contains
@@ -198,7 +197,8 @@ assign elevated roles. Administrators are managed through the operator process.
 
 Banning revokes existing sessions and in-flight recovery and sign-in challenges.
 An expiring ban allows a fresh sign-in after the recorded time. Moderation
-decisions and reasons are recorded transactionally. Account deletion clears
+decisions and reasons are recorded transactionally. Staff-only reports retain
+one evidence snapshot per reported publication revision after removal. Account deletion clears
 account references in the moderation records, while approved themes remain
 in the catalog until removed. Submitters can request reconsideration for a rejection or an unpublish action
 through their submissions list. Moderators record a response visible to the

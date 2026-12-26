@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -47,8 +48,15 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 		if revision != expected {
 			return failure{409, "This theme changed. Reload the details before reporting it."}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports (theme_id,reporter_id,reason,publication_revision,owner_id)
-			VALUES ($1,$2,$3,$4,$5) ON CONFLICT (theme_id,publication_revision,reporter_id) WHERE resolution IS NULL DO NOTHING`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_report_evidence (theme_key,publication_revision,content)
+			SELECT id,publication_revision,jsonb_build_object('name',name,'site',site,'author',author,
+				'description',description,'version',version,'rules',rules)
+			FROM themes WHERE id=$1 AND publication_revision=$2 ON CONFLICT DO NOTHING`, id, revision); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports
+			(theme_id,reporter_id,reason,publication_revision,owner_id,evidence_theme_key)
+			VALUES ($1,$2,$3,$4,$5,$1) ON CONFLICT (theme_id,publication_revision,reporter_id) WHERE resolution IS NULL DO NOTHING`,
 			id, u.id, reason, revision, owner)
 		return err
 	})
@@ -56,10 +64,11 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 }
 
 type reportView struct {
-	ID      string `json:"id"`
-	ThemeID string `json:"themeId"`
-	Reason  string `json:"reason"`
-	Current bool   `json:"current"`
+	ID       string          `json:"id"`
+	ThemeID  string          `json:"themeId"`
+	Reason   string          `json:"reason"`
+	Current  bool            `json:"current"`
+	Evidence json.RawMessage `json:"evidence"`
 }
 
 func (s *Service) listReports(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -81,8 +90,9 @@ func (s *Service) listReports(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, forbidden
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id::STRING,coalesce(r.theme_id::STRING,''),r.reason,
-		coalesce(t.publication_revision=r.publication_revision,false)
+		coalesce(t.publication_revision=r.publication_revision,false), e.content
 		FROM shop_theme_reports r LEFT JOIN themes t ON t.id=r.theme_id
+		JOIN shop_theme_report_evidence e ON e.theme_key=r.evidence_theme_key AND e.publication_revision=r.publication_revision
 		WHERE r.resolution IS NULL AND r.id>$1 ORDER BY r.id LIMIT 10`, after)
 	if err != nil {
 		return nil, err
@@ -91,7 +101,7 @@ func (s *Service) listReports(_ http.ResponseWriter, r *http.Request) (any, erro
 	items := []reportView{}
 	for rows.Next() {
 		var item reportView
-		if err := rows.Scan(&item.ID, &item.ThemeID, &item.Reason, &item.Current); err != nil {
+		if err := rows.Scan(&item.ID, &item.ThemeID, &item.Reason, &item.Current, &item.Evidence); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -222,7 +232,9 @@ func (s *Service) restrictAccount(_ http.ResponseWriter, r *http.Request) (any, 
 				return err
 			}
 		}
-		return moderationAudit(ctx, tx, u.id, input.Action, id, reason)
+		_, err = tx.ExecContext(ctx, `INSERT INTO shop_moderation_audit
+			(actor_id,action,target,target_account_id,reason) VALUES ($1,$2,'account',$3,$4)`, u.id, input.Action, id, reason)
+		return err
 	})
 	return nil, err
 }

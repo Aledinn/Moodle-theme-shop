@@ -175,6 +175,9 @@ func (s *Service) setCookie(w http.ResponseWriter, name, value string, life time
 	if life == 0 {
 		maxAge = -1
 	}
+	if name == "session" && life > 0 && s.abuse != nil {
+		value += "." + base64.RawURLEncoding.EncodeToString(s.abuse.digest("issued-session", value))
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName(name), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode,
@@ -183,10 +186,21 @@ func (s *Service) setCookie(w http.ResponseWriter, name, value string, life time
 
 func (s *Service) cookieHash(r *http.Request, name string) []byte {
 	cookie, err := r.Cookie(s.cookieName(name))
-	if err != nil || len(cookie.Value) != 43 {
+	if err != nil {
 		return nil
 	}
-	return tokenHash(cookie.Value)
+	value := cookie.Value
+	if name == "session" && len(value) != 43 {
+		issued := s.issuedSession(r)
+		if issued == "" {
+			return nil
+		}
+		value = issued
+	}
+	if len(value) != 43 {
+		return nil
+	}
+	return tokenHash(value)
 }
 
 func missing(err error, replacement error) error {

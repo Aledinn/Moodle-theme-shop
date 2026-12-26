@@ -25,7 +25,7 @@ during its first 24 hours. Limits can be changed with
 | Class | All | IP | Account | New account |
 | --- | ---: | ---: | ---: | ---: |
 | Register | 180 | 12 | | |
-| Login initiation | 600 | 40 | 20 | 10 |
+| Login initiation | 600 | 40 | | |
 | Login finish | 600 | 40 | | |
 | Auth | 600 | 40 | 20 | 10 |
 | Mail | 60 | 6 | 3 | 2 |
@@ -34,13 +34,17 @@ during its first 24 hours. Limits can be changed with
 | Community | 360 | 24 | 12 | 3 |
 | Write | 600 | 40 | 20 | 6 |
 | Logout | 600 | 60 | 10 | 10 |
+| Legacy logout | 120 | 10 | 10 | 10 |
 
 The backend takes at most 16 concurrent protected writes per replica
 (`SHOP_WRITE_CONCURRENCY`). Sign-out uses a separate pool of four and remains
 available during moderator address restrictions. The production gateway additionally limits account
 connections to 24 per client and 128 per gateway. The account body cap is
 64 KiB (`SHOP_ACCOUNT_BODY_BYTES`), and the upload cap is 256 KiB
-(`SHOP_UPLOAD_BODY_BYTES`). Operators may lower those caps. Public login initiation uses the LOGIN class and a nickname-targeted budget.
+(`SHOP_UPLOAD_BODY_BYTES`). Operators may lower those caps. Public login initiation uses LOGIN and a normalized nickname budget scoped
+to the attributed peer. Its default per-target allowance is 10
+(`SHOP_LIMIT_LOGIN_NEW_ACCOUNT`). This keeps a single client's attempts from
+preventing another network from starting sign-in for the same nickname.
 Login completion uses LOGIN_FINISH and a one-time browser-bound challenge.
 Session-backed passkey verification and enrollment use AUTH. Existing recovery
 nickname, proof, and email budgets still apply, along with the independent
@@ -58,7 +62,8 @@ backend limit responses use HTTP 429 with Retry-After.
 Addresses and account identifiers are keyed and scoped to the current
 window. Address restrictions use a separate keyed identifier that is deleted
 on expiry by the TTL job. Rotate the key across replicas as one deployment.
-Existing address restrictions need to be reapplied after rotation. Account
+Existing address restrictions need to be reapplied after rotation. Signed
+session cookies require a fresh sign-in after the key changes. Account
 records do not retain address histories. Count backend 429 responses using the aggregate HTTP status metric. The gateway
 emits fixed-field `gateway-throttle` events for rejects generated at ingress. Addresses and request content are excluded
 from telemetry labels and standard access logs.

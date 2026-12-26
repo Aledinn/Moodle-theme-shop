@@ -92,6 +92,7 @@ func (s *Service) ConfigureAbuse() error {
 		{"community", 360, 24, 12, 3},
 		{"write", 600, 40, 20, 6},
 		{"logout", 600, 60, 10, 10},
+		{"logout_legacy", 120, 10, 10, 10},
 	} {
 		configured := defaults
 		for _, bound := range []struct {
@@ -201,6 +202,25 @@ func (c *abuseControls) digest(kind, subject string) []byte {
 	return mac.Sum(nil)
 }
 
+func (s *Service) issuedSession(r *http.Request) string {
+	if s.abuse == nil {
+		return ""
+	}
+	cookie, err := r.Cookie(s.cookieName("session"))
+	if err != nil {
+		return ""
+	}
+	value, encoded, ok := strings.Cut(cookie.Value, ".")
+	if !ok || len(value) != 43 || len(encoded) != 43 {
+		return ""
+	}
+	tag, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || !hmac.Equal(tag, s.abuse.digest("issued-session", value)) {
+		return ""
+	}
+	return value
+}
+
 func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path string, run action) (any, error) {
 	c := s.abuse
 	if c == nil {
@@ -212,7 +232,11 @@ func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path stri
 		if s.cookieHash(r, "session") == nil {
 			return run(w, r)
 		}
-		concurrent = c.logoutConcurrent
+		if s.issuedSession(r) != "" {
+			concurrent = c.logoutConcurrent
+		} else {
+			policy = c.policies["logout_legacy"]
+		}
 	}
 	select {
 	case concurrent <- struct{}{}:
@@ -286,8 +310,6 @@ func (t abuseTarget) identify(r *http.Request, tx *sql.Tx) (string, bool, error)
 	const fresh = `a.created_at>now()-INTERVAL '24 hours'`
 	var row *sql.Row
 	switch {
-	case t.kind == "nickname":
-		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_accounts a WHERE nickname_key=$1`, t.nickname)
 
 	case t.kind == "session" && t.key != nil:
 		row = tx.QueryRowContext(r.Context(), `SELECT a.id,`+fresh+` FROM shop_sessions s
@@ -330,7 +352,7 @@ func (s *Service) chargeAbuse(r *http.Request, policy abusePolicy, peer netip.Ad
 	// Include the bucket in address counter identifiers to prevent linkage
 	// across time windows. Restrictions use a distinct, expiring identifier.
 	ip := peer.String()
-	if policy.name != "logout" {
+	if policy.name != "logout" && policy.name != "logout_legacy" {
 		var restricted bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_ip_restrictions
 			WHERE subject=$1 AND expires_at>now())`, s.abuse.digest("restriction", ip)).Scan(&restricted); err != nil {
@@ -343,6 +365,14 @@ func (s *Service) chargeAbuse(r *http.Request, policy abusePolicy, peer netip.Ad
 	windowIP := s.abuse.digest("ip:"+strconv.FormatInt(bucket.Unix(), 10), ip)
 	if err := charge("ip", windowIP, policy.peer); err != nil {
 		return err
+	}
+	if target.kind == "nickname" {
+		// Avoid a hard, globally exhaustible budget on a public nickname.
+		// Accounts may still start login from an independent network.
+		identity := s.abuse.digest("login-target:"+strconv.FormatInt(bucket.Unix(), 10)+":"+ip, target.nickname)
+		if err := charge("target", identity, policy.newAccount); err != nil {
+			return err
+		}
 	}
 	if policy.account != 0 {
 		accountID, newAccount, err := target.identify(r, tx)

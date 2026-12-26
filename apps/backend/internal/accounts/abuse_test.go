@@ -47,6 +47,7 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 	t.Setenv("SHOP_LIMIT_LOGIN_GLOBAL", "4")
 	t.Setenv("SHOP_LIMIT_LOGIN_IP", "2")
 	t.Setenv("SHOP_LIMIT_LOGIN_NEW_ACCOUNT", "1")
+	t.Setenv("SHOP_LIMIT_LOGOUT_LEGACY_GLOBAL", "1")
 	t.Setenv("SHOP_LIMIT_WRITE_NEW_ACCOUNT", "1")
 	token := randomID(32)
 	for _, statement := range []struct {
@@ -106,7 +107,8 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 	allow(1, "/nickname", "192.0.2.2:8000", "", token, 429)
 	clock = clock.Add(time.Minute)
 	allow(0, "/login/begin", "192.0.2.1:8000", "", "", 200, `{"nickname":"NEW_ACCOUNT"}`)
-	allow(1, "/login/begin", "192.0.2.2:8000", "", "", 429, `{"nickname":"new_account"}`)
+	allow(1, "/login/begin", "192.0.2.1:8000", "", "", 429, `{"nickname":"new_account"}`)
+	allow(1, "/login/begin", "192.0.2.2:8000", "", "", 200, `{"nickname":"new_account"}`)
 	allow(1, "/verify/begin", "192.0.2.2:8000", "", token, 200)
 	allow(0, "/add/begin", "192.0.2.2:8000", "", token, 200)
 	allow(1, "/login/finish", "192.0.2.2:8000", "", "", 200)
@@ -119,7 +121,12 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	allow(0, "/submissions", "192.0.2.2:8000", "198.51.100.10", "", 429)
-	allow(1, "/logout", "192.0.2.2:8000", "", token, 200)
+	allow(0, "/logout", "192.0.2.2:8000", "", randomID(32), 200)
+	allow(0, "/logout", "192.0.2.2:8000", "", randomID(32), 429)
+	cookieWriter := httptest.NewRecorder()
+	instances[0].setCookie(cookieWriter, "session", token, time.Hour)
+	signedCookie := cookieWriter.Result().Cookies()[0].Value
+	allow(1, "/logout", "192.0.2.2:8000", "", signedCookie, 200)
 	if _, err := db.ExecContext(t.Context(), "UPDATE shop_ip_restrictions SET expires_at=now()-INTERVAL '1 second'"); err != nil {
 		t.Fatal(err)
 	}

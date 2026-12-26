@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers/promises";
@@ -303,6 +304,12 @@ try {
   }
   sql("UPDATE shop_accounts SET role='moderator' WHERE nickname='ThemeModerator'");
   const fixture = fileURLToPath(new URL("../../../contracts/theme/fixtures/valid/no-rules.json", import.meta.url));
+  await submitter.getByLabel("Theme JSON", { exact: true }).setInputFiles({
+    name: "bom.json", mimeType: "application/json",
+    buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), readFileSync(fixture)]),
+  });
+  await submitter.getByRole("button", { name: "Submit for review" }).click();
+  await submitter.getByRole("alert").filter({ hasText: "Invalid theme:" }).waitFor();
   await submitter.getByLabel("Theme JSON", { exact: true }).setInputFiles(fixture);
   await submitter.getByRole("button", { name: "Submit for review" }).click();
   await submitter.getByLabel("Replacement theme JSON").waitFor();

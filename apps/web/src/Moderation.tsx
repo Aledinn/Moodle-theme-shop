@@ -74,8 +74,7 @@ function ThemeUpload({ id, run, disabled }: { id?: string; run: Run; disabled: b
       if (!(file instanceof File) || !file.size || file.size > 256 * 1024) {
         throw new Error("Choose a theme JSON file of up to 256 KiB.");
       }
-      const raw = await file.text();
-      await accountRequest(id ? `submissions/${id}` : "submissions", id ? "PUT" : "POST", raw);
+      await accountRequest(id ? `submissions/${id}` : "submissions", id ? "PUT" : "POST", file);
       form.reset();
     });
   }

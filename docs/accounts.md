@@ -175,3 +175,31 @@ confirm identity. If available, add a credential from a second authenticator,
 then confirm sign-in using that credential. Remove the test account and verify
 the original passkey can no longer sign in. Browser CI uses a virtual
 authenticator and does not verify operating-system or hardware prompts.
+
+## Theme moderation
+
+In local account-enabled development, sign in and accept the current shop
+agreements before submitting a portable theme file. Edits create a new candidate
+and leave the previously approved revision available until a moderator approves
+a replacement or unpublishes the theme. Rejection reasons are visible only to
+the submitter and moderators. Unpublishing removes the public catalog row and
+invalidates its download URL. Existing catalog rows remain operator-curated
+with no account ownership inferred from the portable author metadata.
+
+Bootstrap the first admin through the operator's database connection after
+that account has enrolled a passkey. Verify the intended account ID and
+nickname in `shop_accounts` out of band. In an isolated operator transaction,
+check there is no existing admin, set `role='admin'` on that active account
+by its exact ID, and revoke its sessions. Record the bootstrap in the operator
+change log. The admin must sign in again and confirm a passkey before granting
+roles or taking sensitive actions. Staff cannot review their own submissions.
+Moderators can restrict members. Only admins can manage moderator accounts and
+assign elevated roles. Administrators are managed through the operator process.
+
+Banning revokes existing sessions and in-flight recovery and sign-in challenges.
+An expiring ban allows a fresh sign-in after the recorded time. Moderation
+decisions and reasons are recorded transactionally. Account deletion clears
+account references in the moderation records, while approved themes remain
+in the catalog until removed. Use the operator review contact listed in the
+Content Rules to request reconsideration. Configure that contact and finish
+the public abuse-control rollout before enabling public submissions or reports.

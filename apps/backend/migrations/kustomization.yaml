@@ -8,3 +8,4 @@ configMapGenerator:
       - 002-accounts.sql
       - 003-agreements.sql
       - 004-recovery.sql
+      - 005-moderation.sql

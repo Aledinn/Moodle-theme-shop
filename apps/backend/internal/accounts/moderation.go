@@ -1,0 +1,248 @@
+package accounts
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"moodle-theme-shop-backend/internal/themecontract"
+	"moodle-theme-shop-backend/internal/themes"
+)
+
+var forbidden = failure{403, "You do not have permission for this action."}
+var reviewConflict = failure{409, "The submission changed. Reload before reviewing it."}
+
+func (s *Service) moderationRoutes(mux *http.ServeMux) {
+	s.route(mux, "GET", "/submissions", s.listSubmissions(false))
+	s.route(mux, "GET", "/moderation/submissions", s.listSubmissions(true))
+	s.route(mux, "GET", "/moderation/reports", s.listReports)
+	s.route(mux, "POST", "/submissions", s.submitTheme(false))
+	s.route(mux, "PUT", "/submissions/{id}", s.submitTheme(true))
+	s.route(mux, "POST", "/moderation/submissions/{id}", s.reviewTheme)
+	s.route(mux, "POST", "/themes/{id}/report", s.reportTheme)
+	s.route(mux, "POST", "/moderation/reports/{id}", s.resolveReport)
+	s.route(mux, "POST", "/moderation/accounts/{nickname}", s.restrictAccount)
+}
+
+func moderator(u user) bool { return u.role == "moderator" || u.role == "admin" }
+
+func (s *Service) submitTheme(edit bool) action {
+	return func(w http.ResponseWriter, r *http.Request) (any, error) {
+		// Public user submissions require the abuse-control rollout.
+		if s.production {
+			return nil, notFound
+		}
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			return nil, badRequest
+		}
+		data, err := io.ReadAll(r.Body)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, failure{413, "Theme exceeds 256 KiB."}
+		}
+		if err != nil {
+			return nil, badRequest
+		}
+		if err := themecontract.ValidatePortable(data); err != nil {
+			return nil, failure{400, "Invalid theme: " + err.Error()}
+		}
+		var id string
+		_, err = s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
+			var agreed bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_agreements
+				WHERE account_id=$1 AND version=$2)`, u.id, agreementVersion).Scan(&agreed); err != nil {
+				return err
+			}
+			if !agreed {
+				return failure{403, "Accept the current shop agreements first."}
+			}
+			if edit {
+				key, err := moderationID(r.PathValue("id"))
+				if err != nil {
+					return err
+				}
+				err = tx.QueryRowContext(ctx, `UPDATE shop_theme_submissions
+					SET candidate=$1::JSONB, revision=revision+1, state='pending', reason='', updated_at=now()
+					WHERE id=$2 AND owner_id=$3 RETURNING id::STRING`, string(data), key, u.id).Scan(&id)
+				return missing(err, notFound)
+			}
+			return tx.QueryRowContext(ctx, `INSERT INTO shop_theme_submissions (owner_id,candidate)
+				VALUES ($1,$2::JSONB) RETURNING id::STRING`, u.id, string(data)).Scan(&id)
+		})
+		return map[string]string{"id": id}, err
+	}
+}
+
+type submissionView struct {
+	ID        string          `json:"id"`
+	Revision  string          `json:"revision"`
+	State     string          `json:"state"`
+	PublicID  string          `json:"publicId"`
+	Reason    string          `json:"reason"`
+	Candidate json.RawMessage `json:"candidate"`
+}
+
+func moderationID(value string) (int64, error) {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id < 1 || strconv.FormatInt(id, 10) != value {
+		return 0, badRequest
+	}
+	return id, nil
+}
+
+func moderationCursor(r *http.Request) (int64, error) {
+	value := r.URL.Query().Get("after")
+	if value == "" {
+		return 0, nil
+	}
+	return moderationID(value)
+}
+
+func (s *Service) listSubmissions(staff bool) action {
+	return func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		after, err := moderationCursor(r)
+		if err != nil {
+			return nil, err
+		}
+		ctx := r.Context()
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		u, _, err := s.authenticated(r, tx, false)
+		if err != nil {
+			return nil, err
+		}
+		if staff && !moderator(u) {
+			return nil, forbidden
+		}
+		// Return small pages because each validated portable document can be 256 KiB.
+		rows, err := tx.QueryContext(ctx, `SELECT id::STRING,revision::STRING,state,
+			coalesce(public_id::STRING,''),reason,candidate FROM shop_theme_submissions
+			WHERE id>$1 AND ($2 OR owner_id=$3) ORDER BY id LIMIT 10`, after, staff, u.id)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		items := []submissionView{}
+		for rows.Next() {
+			var item submissionView
+			if err := rows.Scan(&item.ID, &item.Revision, &item.State, &item.PublicID, &item.Reason, &item.Candidate); err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		return items, rows.Err()
+	}
+}
+
+type reviewInput struct {
+	Action   string `json:"action"`
+	Revision string `json:"revision"`
+	Reason   string `json:"reason"`
+}
+
+func checkReason(value string) (string, error) {
+	reason := strings.TrimSpace(value)
+	if reason == "" || len(reason) > 1000 || strings.ContainsRune(reason, 0) {
+		return "", failure{400, "Enter a reason of at most 1,000 bytes."}
+	}
+	return reason, nil
+}
+
+func moderationAudit(ctx context.Context, tx *sql.Tx, actor, action, target, reason string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO shop_moderation_audit (actor_id, action, target, reason)
+		VALUES ($1,$2,$3,$4)`, actor, action, target, reason)
+	return err
+}
+
+func (s *Service) reviewTheme(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var input reviewInput
+	if err := readJSON(r, &input); err != nil {
+		return nil, err
+	}
+	reason, err := checkReason(input.Reason)
+	if err != nil {
+		return nil, err
+	}
+	id, err := moderationID(r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.mutate(r, true, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
+		if !moderator(u) {
+			return forbidden
+		}
+		var revision, state string
+		var candidate []byte
+		var publicID sql.NullInt64
+		var owner sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT revision::STRING,state,candidate,public_id,owner_id
+			FROM shop_theme_submissions WHERE id=$1 FOR UPDATE`, id).
+			Scan(&revision, &state, &candidate, &publicID, &owner)
+		if err != nil {
+			return missing(err, notFound)
+		}
+		if owner.Valid && owner.String == u.id {
+			return forbidden
+		}
+		if revision != input.Revision {
+			return reviewConflict
+		}
+		switch input.Action {
+		case "approve":
+			if state != "pending" || !owner.Valid {
+				return reviewConflict
+			}
+			publicID, err = publishCandidate(ctx, tx, candidate, publicID)
+			state = "approved"
+		case "reject":
+			if state != "pending" {
+				return reviewConflict
+			}
+			state = "rejected"
+		case "unpublish":
+			if !publicID.Valid {
+				return reviewConflict
+			}
+			_, err = tx.ExecContext(ctx, `DELETE FROM themes WHERE id=$1`, publicID.Int64)
+			publicID = sql.NullInt64{}
+			state = "unpublished"
+		default:
+			return badRequest
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE shop_theme_submissions SET state=$1,public_id=$2,
+			reason=$3,revision=revision+1,updated_at=now() WHERE id=$4`, state, publicID, reason, id); err != nil {
+			return err
+		}
+		return moderationAudit(ctx, tx, u.id, input.Action, r.PathValue("id"), reason)
+	})
+	return nil, err
+}
+
+func publishCandidate(ctx context.Context, tx *sql.Tx, candidate []byte, publicID sql.NullInt64) (sql.NullInt64, error) {
+	var theme themes.Theme
+	if err := json.Unmarshal(candidate, &theme); err != nil {
+		return publicID, err
+	}
+	args := []any{theme.Name, theme.Site, theme.Author, theme.Description, theme.Version, theme.Rules}
+	if publicID.Valid {
+		_, err := tx.ExecContext(ctx, `UPDATE themes SET name=$1,site=$2,author=$3,description=$4,
+			version=$5,rules=$6::JSONB WHERE id=$7`, append(args, publicID.Int64)...)
+		return publicID, err
+	}
+	err := tx.QueryRowContext(ctx, `INSERT INTO themes (name,site,author,description,version,rules)
+		VALUES ($1,$2,$3,$4,$5,$6::JSONB) RETURNING id`, args...).Scan(&publicID)
+	return publicID, err
+}

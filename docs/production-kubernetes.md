@@ -120,7 +120,8 @@ cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --d
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
   --file=apps/backend/migrations/003-agreements.sql
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
-  --file=apps/backend/migrations/004-recovery.sql
+  --file=apps/backend/migrations/004-recovery.sql \
+  --file=apps/backend/migrations/005-moderation.sql
 cockroach sql --certs-dir="$PKI" --host=127.0.0.1:32657 --user=shop_migrator --database=mydb \
   --file="$PROD/grant-runtime.sql"
 kubectl --context "$CTX" -n "$NS" rollout status deployment/backend --timeout=180s

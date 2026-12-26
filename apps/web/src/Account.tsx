@@ -1,3 +1,5 @@
+import { Moderation, Submissions } from "./Moderation";
+import { accountRequest } from "./account-request";
 import { LegalLinks, legal } from "./Legal";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -6,6 +8,7 @@ type Passkey = { id: string; created: string };
 type Session = { id: string; created: string; expires: string; current: boolean };
 type Profile = {
   nickname: string;
+  role: "member" | "moderator" | "admin";
   agreementCurrent: boolean;
   recoveryEmail: string;
   recoveryCodes: number;
@@ -15,23 +18,11 @@ type Profile = {
 type AccountState = {
   enabled: boolean;
   registration: boolean;
+  submissions: boolean;
   recoveryEmailAvailable: boolean;
   agreement: string;
   profile: Profile | null;
 };
-
-async function accountRequest<T>(path: string, method = "GET", data?: object): Promise<T> {
-  const response = await fetch(`/api/account/${path}`, {
-    method,
-    headers: data ? { "Content-Type": "application/json" } : undefined,
-    body: data ? JSON.stringify(data) : undefined,
-  });
-  if (!response.ok) {
-    const message = (await response.json().catch(() => null))?.error;
-    throw new Error(typeof message === "string" ? message : "Could not reach the account service.");
-  }
-  return response.status === 204 ? undefined as T : response.json();
-}
 
 function canUsePasskeys() {
   const credential = window.PublicKeyCredential;
@@ -257,6 +248,9 @@ export function Account() {
             <button disabled={busy || !accepted || state?.agreement !== legal.version} onClick={() => void perform(() => accountRequest("agreements", "POST", { agreement: legal.version, accepted }), "Agreements accepted.")}>Accept updated agreements</button>
           </section>}
           <p>Signed in as <strong>{profile.nickname}</strong></p>
+          {state?.submissions && <Submissions canSubmit={profile.agreementCurrent} />}
+          {(profile.role === "admin" || profile.role === "moderator") &&
+            <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />}
           <button type="button" disabled={busy} onClick={() => void perform(
             signOut, "Signed out.",
           )}>Sign out</button>

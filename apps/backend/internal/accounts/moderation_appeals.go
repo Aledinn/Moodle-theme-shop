@@ -3,13 +3,16 @@ package accounts
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 )
 
 type appealView struct {
-	ID           string `json:"id"`
-	SubmissionID string `json:"submissionId"`
-	Reason       string `json:"reason"`
+	ID             string          `json:"id"`
+	SubmissionID   string          `json:"submissionId"`
+	Reason         string          `json:"reason"`
+	DecisionReason string          `json:"decisionReason"`
+	Evidence       json.RawMessage `json:"evidence"`
 }
 
 func (s *Service) appealSubmission(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -36,8 +39,9 @@ func (s *Service) appealSubmission(_ http.ResponseWriter, r *http.Request) (any,
 		if revision != input.Revision {
 			return reviewConflict
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO shop_moderation_appeals (submission_id,revision,reason)
-			VALUES ($1,$2::INT8,$3) ON CONFLICT (submission_id,revision) DO NOTHING`, id, revision, reason)
+		_, err = tx.ExecContext(ctx, `INSERT INTO shop_moderation_appeals (submission_id,revision,reason,decision_reason,decision_content)
+			SELECT id,revision,$2,reason,decision_content FROM shop_theme_submissions
+			WHERE id=$1 ON CONFLICT (submission_id,revision) DO NOTHING`, id, reason)
 		return err
 	})
 	return nil, err
@@ -61,7 +65,7 @@ func (s *Service) listAppeals(_ http.ResponseWriter, r *http.Request) (any, erro
 	if !moderator(u) {
 		return nil, forbidden
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id::STRING,submission_id::STRING,reason
+	rows, err := tx.QueryContext(ctx, `SELECT id::STRING,submission_id::STRING,reason,decision_reason,decision_content
 		FROM shop_moderation_appeals WHERE id>$1 AND resolution IS NULL ORDER BY id LIMIT 10`, after)
 	if err != nil {
 		return nil, err
@@ -70,7 +74,7 @@ func (s *Service) listAppeals(_ http.ResponseWriter, r *http.Request) (any, erro
 	items := []appealView{}
 	for rows.Next() {
 		var item appealView
-		if err := rows.Scan(&item.ID, &item.SubmissionID, &item.Reason); err != nil {
+		if err := rows.Scan(&item.ID, &item.SubmissionID, &item.Reason, &item.DecisionReason, &item.Evidence); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

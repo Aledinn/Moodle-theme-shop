@@ -191,7 +191,16 @@ func TestModerationWorkflow(t *testing.T) {
 	}
 	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff,
 		`{"action":"unpublish","reason":"Historical report"}`, 409)
-	request("PUT", private, author, string(fixture), 200)
+	var nextCandidate map[string]any
+	if err := json.Unmarshal(fixture, &nextCandidate); err != nil {
+		t.Fatal(err)
+	}
+	nextCandidate["name"] = "Unreviewed replacement"
+	draftJSON, err := json.Marshal(nextCandidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("PUT", private, author, string(draftJSON), 200)
 	request("POST", decision, staff, `{"action":"reject","revision":"7","reason":"Replacement rejected"}`, 204)
 	request("POST", private+"/appeal", author, `{"revision":"8","reason":"Review rejected replacement"}`, 204)
 	request("POST", decision, staff, `{"action":"unpublish","revision":"8","reason":"Removed"}`, 204)
@@ -199,6 +208,12 @@ func TestModerationWorkflow(t *testing.T) {
 		t.Fatal("unpublishing did not supersede the appeal of the earlier decision")
 	}
 	request("POST", private+"/appeal", author, `{"revision":"9","reason":"Review unpublication"}`, 204)
+	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/appeals", staff, "", 200)), &appeals); err != nil ||
+		len(appeals) != 1 || appeals[0].DecisionReason != "Removed" ||
+		strings.Contains(string(appeals[0].Evidence), "Unreviewed replacement") ||
+		!strings.Contains(string(appeals[0].Evidence), "rules") {
+		t.Fatalf("appeal evidence does not reflect the removed revision: %v (%v)", appeals, err)
+	}
 	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil ||
 		len(reports) != 2 || reports[0].Current || reports[0].ThemeID != "" || !strings.Contains(string(reports[0].Evidence), "rules") {
 		t.Fatalf("removed theme report lost its evidence: %v (%v)", reports, err)

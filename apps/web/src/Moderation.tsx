@@ -15,7 +15,7 @@ type Submission = {
   appealResolution: string;
   candidate: { name: string };
 };
-type Appeal = { id: string; submissionId: string; reason: string };
+type Appeal = { id: string; submissionId: string; reason: string; decisionReason: string; evidence: unknown };
 type Report = { id: string; themeId: string; reason: string; current: boolean; evidence: unknown };
 
 type Run = (task: () => Promise<unknown>) => Promise<void>;
@@ -161,7 +161,9 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
     <h3>Review requests</h3>
     <PagedList<Appeal> path="moderation/appeals" version={action.version}>{(item) => <>
       <p>Submission {item.submissionId}</p>
-      <p>{item.reason}</p>
+      <p>Review request: {item.reason}</p>
+      <p>Original decision: {item.decisionReason}</p>
+      <details><summary>Inspect the content under review</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(item.evidence, null, 2)}</pre></details>
       <form onSubmit={(event) => send(event, `moderation/appeals/${item.id}`)}>
         <Reason /><button disabled={action.busy}>Record review decision</button>
       </form>

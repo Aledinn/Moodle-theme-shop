@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS shop_theme_submissions (
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'rejected', 'unpublished')),
     public_id INT8 UNIQUE REFERENCES themes(id) ON DELETE SET NULL,
     reason TEXT NOT NULL DEFAULT '',
+    decision_content JSONB,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     INDEX (owner_id, id),
     INDEX (state, id)
@@ -57,6 +58,8 @@ CREATE TABLE IF NOT EXISTS shop_moderation_appeals (
     submission_id INT8 NOT NULL REFERENCES shop_theme_submissions(id) ON DELETE CASCADE,
     revision INT8 NOT NULL,
     reason TEXT NOT NULL,
+    decision_reason TEXT NOT NULL,
+    decision_content JSONB NOT NULL,
     resolution TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (submission_id, revision),

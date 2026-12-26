@@ -21,6 +21,9 @@ func requestReason(r *http.Request) (string, error) {
 	return checkReason(input.Reason)
 }
 
+const catalogEvidence = `jsonb_build_object('name',name,'site',site,'author',author,
+	'description',description,'version',version,'rules',rules)`
+
 func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, error) {
 	id, err := moderationID(r.PathValue("id"))
 	if err != nil {
@@ -49,8 +52,7 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 			return failure{409, "This theme changed. Reload the details before reporting it."}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_report_evidence (theme_key,publication_revision,content)
-			SELECT id,publication_revision,jsonb_build_object('name',name,'site',site,'author',author,
-				'description',description,'version',version,'rules',rules)
+			SELECT id,publication_revision,`+catalogEvidence+`
 			FROM themes WHERE id=$1 AND publication_revision=$2 ON CONFLICT DO NOTHING`, id, revision); err != nil {
 			return err
 		}
@@ -154,8 +156,9 @@ func (s *Service) resolveReport(_ http.ResponseWriter, r *http.Request) (any, er
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE shop_theme_submissions
-				SET state='unpublished',public_id=NULL,reason=$2,revision=revision+1,updated_at=now()
-				WHERE public_id=$1`, themeID.Int64, reason); err != nil {
+				SET state='unpublished',public_id=NULL,reason=$2,revision=revision+1,updated_at=now(),
+					decision_content=(SELECT content FROM shop_theme_report_evidence WHERE theme_key=$1 AND publication_revision=$3)
+				WHERE public_id=$1`, themeID.Int64, reason, revision); err != nil {
 				return err
 			}
 			var deleted int64

@@ -214,6 +214,7 @@ func (s *Service) reviewTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 		}
 		var revision, state string
 		var candidate []byte
+		var decisionContent any
 		var publicID sql.NullInt64
 		var owner sql.NullString
 		err := tx.QueryRowContext(ctx, `SELECT revision::STRING,state,candidate,public_id,owner_id
@@ -240,6 +241,7 @@ func (s *Service) reviewTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 				return reviewConflict
 			}
 			state = "rejected"
+			decisionContent = string(candidate)
 		case "unpublish":
 			if !publicID.Valid {
 				return reviewConflict
@@ -247,6 +249,11 @@ func (s *Service) reviewTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 			if err := supersedeSubmissionAppeal(ctx, tx, id); err != nil {
 				return err
 			}
+			var snapshot string
+			if err := tx.QueryRowContext(ctx, `SELECT `+catalogEvidence+` FROM themes WHERE id=$1`, publicID.Int64).Scan(&snapshot); err != nil {
+				return err
+			}
+			decisionContent = snapshot
 			_, err = tx.ExecContext(ctx, `DELETE FROM themes WHERE id=$1`, publicID.Int64)
 			publicID = sql.NullInt64{}
 			state = "unpublished"
@@ -257,7 +264,8 @@ func (s *Service) reviewTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE shop_theme_submissions SET state=$1,public_id=$2,
-			reason=$3,revision=revision+1,updated_at=now() WHERE id=$4`, state, publicID, reason, id); err != nil {
+			reason=$3,decision_content=$4::JSONB,revision=revision+1,updated_at=now() WHERE id=$5`,
+			state, publicID, reason, decisionContent, id); err != nil {
 			return err
 		}
 		return moderationAudit(ctx, tx, u.id, input.Action, r.PathValue("id"), reason)

@@ -1,3 +1,4 @@
+import { ThemePreference } from "./ThemePreference";
 import { LegalLinks, LegalPage, legalLinks } from "./Legal";
 ﻿import { Account } from "./Account";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -69,6 +70,8 @@ function InfoDialog({
 export function CatalogApp() {
   const sample =
     new URLSearchParams(window.location.search).get("preview") === "design";
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterToggle = useRef<HTMLButtonElement>(null);
   const [filters, setFilters] = useState(() => defaultFilters(sample));
   const [expanded, setExpanded] = useState(false);
   const [view, setView] = useState("grid");
@@ -103,6 +106,10 @@ export function CatalogApp() {
     : data
       ? data.items.map(fromApi)
       : [];
+  const defaultSort = defaultFilters(sample).sort;
+  const activeFilters = Number(!!filters.query.trim()) + Number(!!filters.name.trim()) +
+    Number(!!filters.institution) + filters.institutions.length + filters.popularity.length +
+    Number(filters.featured) + Number(filters.sort !== defaultSort);
   const filtered = filterThemes(themes, filters);
   const visible = sample
     ? filtered.slice(page * perPage, (page + 1) * perPage)
@@ -239,6 +246,7 @@ export function CatalogApp() {
         >
           <Icon name="external-link" />
         </button>
+        <ThemePreference />
       </header>
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero__copy">
@@ -292,12 +300,48 @@ export function CatalogApp() {
           </>
         )}
       </div>
-      <div className="catalog-shell" id="catalog">
-        <aside className="sidebar" aria-labelledby="filter-heading">
-          <h2 id="filter-heading" className="sidebar__mast">
+      <div className={`catalog-shell${filtersOpen ? " has-filters" : ""}`} id="catalog">
+        <div className="filter-toolbar">
+          <button ref={filterToggle} type="button" className="filter-toggle"
+            aria-expanded={filtersOpen} aria-controls="catalog-filters"
+            onClick={() => setFiltersOpen((open) => !open)}>
             <Icon name="filter" />
-            SORT &amp; FILTER
-          </h2>
+            Sort and filter
+          </button>
+          {activeFilters > 0 && <span role="status">{activeFilters} active {activeFilters === 1 ? "setting" : "settings"}</span>}
+        </div>
+        <aside id="catalog-filters" className="sidebar" aria-label="Sort and filter"
+          hidden={!filtersOpen}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setFiltersOpen(false);
+              filterToggle.current?.focus();
+            }
+          }}>
+
+          <div className="filter-block">
+            <label className="global-search">
+              <Icon name="search" />
+              <span className="sr-only">
+                {sample
+                  ? "Search themes, authors, or universities"
+                  : "Search themes, authors, or sites on this page"}
+              </span>
+              <input
+                type="search"
+                placeholder={
+                  sample
+                    ? "Search themes (e.g., Modern, Dark, University of Melbourne)"
+                    : "Search this page by theme, author or site"
+                }
+                value={filters.query}
+                onChange={(event) =>
+                  updateFilters({ query: event.target.value })
+                }
+              />
+            </label>
+          </div>
           <div className="filter-block">
             <label className="filter-label" htmlFor="sort">
               SORT BY
@@ -420,28 +464,8 @@ export function CatalogApp() {
         <main className="catalog" id="main" tabIndex={-1}>
           <div className="catalog__tools">
             <h2>
-              {filtered.length} THEMES <span className="catalog__slash">/</span>
+              {filtered.length} {filtered.length === 1 ? "theme" : "themes"}
             </h2>
-            <label className="global-search">
-              <Icon name="search" />
-              <span className="sr-only">
-                {sample
-                  ? "Search themes, authors, or universities"
-                  : "Search themes, authors, or sites on this page"}
-              </span>
-              <input
-                type="search"
-                placeholder={
-                  sample
-                    ? "Search themes (e.g., Modern, Dark, University of Melbourne)"
-                    : "Search this page by theme, author or site"
-                }
-                value={filters.query}
-                onChange={(event) =>
-                  updateFilters({ query: event.target.value })
-                }
-              />
-            </label>
             <div
               className="view-toggle"
               role="group"

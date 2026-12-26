@@ -1,3 +1,4 @@
+import { ThemePreference } from "./ThemePreference";
 import { CommentModeration } from "./Comments";
 import { SavedThemes } from "./Engagement";
 import { Moderation, NetworkRestrictions, Submissions } from "./Moderation";
@@ -202,7 +203,7 @@ export function Account() {
   const profile = state?.profile;
   return (
     <main className="theme-details account-page">
-      <a href="/">Back to theme catalog</a>
+      <div className="page-navigation"><a href="/">Back to theme catalog</a><ThemePreference /></div>
       <h1>Account</h1>
       <LegalLinks />
       <p role="status">{message || (busy ? "Working…" : !state && !error ? "Loading account…" : "")}</p>

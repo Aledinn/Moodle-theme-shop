@@ -1,3 +1,4 @@
+import { ThemePreference } from "./ThemePreference";
 import { useEffect } from "react";
 
 // Draft configuration: approve and archive each revision before public launch.
@@ -24,6 +25,7 @@ export function LegalPage({ path }: { path: string }) {
   const title = legalLinks.find(link => link.path === path)!.title;
   useEffect(() => { document.title = `${title} · Moodle Theme Shop`; }, [title]);
   return <main className="theme-details account-page">
+    <div className="page-navigation"><ThemePreference /></div>
     <a href="/account">Back to account</a> · <a href="/">Catalog</a>
     <h1>{title}</h1>
     <p>Version {legal.version}. Effective date: {legal.effectiveDate}.</p>

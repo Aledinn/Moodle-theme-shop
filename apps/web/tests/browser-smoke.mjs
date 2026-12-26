@@ -73,6 +73,7 @@ try {
   await page.goto(`${origin}/?preview=design`);
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.getByRole("article").count(), 12);
+  await page.getByRole("button", { name: "Sort and filter" }).click();
   await page
     .getByRole("searchbox", { name: "Search themes, authors, or universities" })
     .fill("Emma");

@@ -38,7 +38,7 @@ try {
             bounds.bottom <= footer.top || bounds.top >= footer.bottom;
         });
       }), `${layout} metadata and footer do not overlap at ${width}px`);
-      assert.equal(await page.locator('img[src="x"], script:not([type="module"])').count(), 0);
+      assert.equal(await page.locator('img[src="x"], script:not([type="module"]):not([src="/theme-mode.js"])').count(), 0);
     }
   }
   await page.setViewportSize({ width: 375, height: 900 });
@@ -61,6 +61,42 @@ try {
   await page.getByText(theme.description, { exact: true }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: ".cache/issue-4-details.png", fullPage: true });
+  for (const width of [320, 1448]) {
+    const appearance = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: "dark" });
+    await appearance.goto(`${origin}/?preview=design`);
+    const appearancePicker = appearance.getByLabel("Appearance");
+    const sortFilter = appearance.getByRole("button", { name: "Sort and filter" });
+    const themeBackground = () => appearance.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
+    assert.equal(await themeBackground(), "rgb(25, 27, 32)");
+    assert.equal(await sortFilter.getAttribute("aria-expanded"), "false");
+    assert.equal(await appearance.getByRole("searchbox").count(), 0);
+    await sortFilter.focus();
+    await appearance.keyboard.press("Enter");
+    const nameFilter = appearance.getByLabel("FILTER BY NAME");
+    await nameFilter.fill("Aurora");
+    await appearance.getByLabel("SORT BY").selectOption("name-desc");
+    await nameFilter.press("Escape");
+    assert.equal(await sortFilter.getAttribute("aria-expanded"), "false");
+    assert.ok(await sortFilter.evaluate((button) => button === document.activeElement));
+    await appearance.getByText("2 active settings", { exact: true }).waitFor();
+    assert.equal(await appearance.getByRole("article").count(), 1);
+    await appearance.keyboard.press("Space");
+    assert.equal(await nameFilter.inputValue(), "Aurora");
+    assert.equal(await appearance.getByLabel("SORT BY").inputValue(), "name-desc");
+    assert.ok(await appearance.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+    await appearancePicker.selectOption("light");
+    assert.equal(await themeBackground(), "rgb(248, 242, 232)");
+    await appearance.reload();
+    assert.equal(await appearancePicker.inputValue(), "light");
+    assert.equal(await themeBackground(), "rgb(248, 242, 232)");
+    assert.equal(await sortFilter.getAttribute("aria-expanded"), "false");
+    await appearancePicker.selectOption("system");
+    assert.equal(await themeBackground(), "rgb(25, 27, 32)");
+    await appearance.emulateMedia({ colorScheme: "light" });
+    assert.equal(await themeBackground(), "rgb(248, 242, 232)");
+    await appearance.close();
+  }
   assert.deepEqual(errors, []);
   console.log("Catalog Chromium checks passed: curated metadata, mobile grid/list, keyboard details navigation and refresh.");
 } finally {

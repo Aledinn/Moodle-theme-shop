@@ -1,3 +1,4 @@
+import { ThemePreference } from "./ThemePreference";
 import { ThemeComments } from "./Comments";
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getTheme } from "./api";
@@ -50,7 +51,7 @@ export function ThemeDetails({ id }: { id: string }) {
   }
   return (
     <main className="theme-details">
-      <a href="/">Back to theme catalog</a>
+      <div className="page-navigation"><a href="/">Back to theme catalog</a><ThemePreference /></div>
       {state.status === "loading" && <p role="status">Loading theme...</p>}
       {state.status === "error" && (
         <section aria-labelledby="details-error">

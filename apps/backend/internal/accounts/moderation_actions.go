@@ -25,7 +25,15 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	reason, err := requestReason(r)
+	var input reviewInput
+	if err := readJSON(r, &input); err != nil {
+		return nil, err
+	}
+	reason, err := checkReason(input.Reason)
+	if err != nil {
+		return nil, err
+	}
+	expected, err := moderationID(input.Revision)
 	if err != nil {
 		return nil, err
 	}
@@ -33,6 +41,9 @@ func (s *Service) reportTheme(_ http.ResponseWriter, r *http.Request) (any, erro
 		var revision int64
 		if err := tx.QueryRowContext(ctx, `SELECT publication_revision FROM themes WHERE id=$1`, id).Scan(&revision); err != nil {
 			return missing(err, notFound)
+		}
+		if revision != expected {
+			return failure{409, "This theme changed. Reload the details before reporting it."}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO shop_theme_reports (theme_id,reporter_id,reason,publication_revision)
 			VALUES ($1,$2,$3,$4) ON CONFLICT (theme_id,publication_revision,reporter_id) WHERE resolution IS NULL DO NOTHING`,

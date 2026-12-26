@@ -67,6 +67,7 @@ func (h *Handler) HandleThemeByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	theme.PublicRevision = ""
 	writeJSON(w, http.StatusOK, theme)
 }
 

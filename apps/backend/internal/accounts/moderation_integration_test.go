@@ -161,20 +161,21 @@ func TestModerationWorkflow(t *testing.T) {
 		t.Fatal("rejected draft changed public download")
 	}
 	report := "/api/account/themes/" + publicID + "/report"
-	request("POST", report, other, `{"reason":"Review this theme"}`, 204)
-	request("POST", report, other, `{"reason":"Duplicate"}`, 204)
+	request("POST", report, other, `{"revision":"1","reason":"Review this theme"}`, 204)
+	request("POST", report, other, `{"revision":"1","reason":"Duplicate"}`, 204)
 	var reports []reportView
 	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil || len(reports) != 1 {
 		t.Fatalf("expected one report: %v (%v)", reports, err)
 	}
 	request("POST", "/api/account/moderation/reports/"+reports[0].ID, staff, `{"action":"resolve","reason":"Reviewed"}`, 204)
-	request("POST", report, other, `{"reason":"A new concern"}`, 204)
+	request("POST", report, other, `{"revision":"1","reason":"A new concern"}`, 204)
 	request("PUT", private, author, string(fixture), 200)
 	if !strings.Contains(request("GET", submissions, author, "", 200), "Rejection upheld") {
 		t.Fatal("resubmitting hid previous appeal decision")
 	}
 	request("POST", decision, staff, `{"action":"approve","revision":"5","reason":"Replacement reviewed"}`, 204)
-	request("POST", report, other, `{"reason":"Concern about replacement"}`, 204)
+	request("POST", report, other, `{"revision":"1","reason":"Details page was stale"}`, 409)
+	request("POST", report, other, `{"revision":"2","reason":"Concern about replacement"}`, 204)
 	if err := json.Unmarshal([]byte(request("GET", "/api/account/moderation/reports", staff, "", 200)), &reports); err != nil || len(reports) != 2 || reports[0].Current || !reports[1].Current {
 		t.Fatalf("expected old and current reports: %v (%v)", reports, err)
 	}

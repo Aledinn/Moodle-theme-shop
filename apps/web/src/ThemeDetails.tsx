@@ -78,7 +78,7 @@ export function ThemeDetails({ id }: { id: string }) {
             </div>
             {downloadError && <p role="alert">{downloadError}</p>}
           </article>
-          <ThemeReport id={id} />
+          {state.data.publicationRevision && <ThemeReport id={id} revision={state.data.publicationRevision} />}
           <section className="installation-guide" aria-labelledby="installation-heading">
             <h2 id="installation-heading">Use this theme in your browser</h2>
             <p>The extension applies themes locally in your browser. It does not change the Moodle site for other visitors.</p>

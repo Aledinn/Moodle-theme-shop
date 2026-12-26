@@ -168,6 +168,10 @@ func TestCockroachWebsiteAPI(t *testing.T) {
 				t.Fatal(err)
 			}
 			theme.Id = id
+			theme.PublicRevision = ""
+			if prefix == "/api/themes/" {
+				theme.PublicRevision = "1"
+			}
 			var a, b any
 			expected, _ := json.Marshal(theme)
 			json.Unmarshal(expected, &a)

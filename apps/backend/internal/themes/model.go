@@ -9,7 +9,8 @@ import (
 
 type Theme struct {
 	ThemeSummary
-	Rules json.RawMessage `json:"rules"`
+	PublicRevision string          `json:"publicationRevision,omitempty"`
+	Rules          json.RawMessage `json:"rules"`
 }
 
 type ThemeSummary struct {

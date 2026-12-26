@@ -17,7 +17,7 @@ func NewCockroachStore(db *sql.DB) *CockroachStore {
 // CheckReady verifies the actual columns and permissions required by the API,
 // including an empty but initialized table. A database ping alone misses schema loss.
 func (s *CockroachStore) CheckReady(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, site, author, description, version, rules FROM themes LIMIT 0`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, site, author, description, version, rules, publication_revision FROM themes LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf("check theme schema: %w", err)
 	}
@@ -64,7 +64,7 @@ func (s *CockroachStore) list(ctx context.Context, query string, args ...any) ([
 }
 
 func (s *CockroachStore) GetByID(ctx context.Context, id string) (Theme, error) {
-	const query = `SELECT id, name, site, author, description, version, rules FROM themes WHERE id = $1`
+	const query = `SELECT id, name, site, author, description, version, rules, publication_revision FROM themes WHERE id = $1`
 	var theme Theme
 	err := s.db.QueryRowContext(ctx, query, id).Scan(
 		&theme.Id,
@@ -74,6 +74,7 @@ func (s *CockroachStore) GetByID(ctx context.Context, id string) (Theme, error) 
 		&theme.Description,
 		&theme.Version,
 		&theme.Rules,
+		&theme.PublicRevision,
 	)
 	if err != nil {
 		return Theme{}, fmt.Errorf("get theme by ID: %w", err)

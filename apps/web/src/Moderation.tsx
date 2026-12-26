@@ -180,12 +180,12 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
   </section>;
 }
 
-export function ThemeReport({ id }: { id: string }) {
+export function ThemeReport({ id, revision }: { id: string; revision: string }) {
   const [open, setOpen] = useState(false);
-  return open ? <ThemeReportForm id={id} /> : <button type="button" onClick={() => setOpen(true)}>Report this theme</button>;
+  return open ? <ThemeReportForm id={id} revision={revision} /> : <button type="button" onClick={() => setOpen(true)}>Report this theme</button>;
 }
 
-function ThemeReportForm({ id }: { id: string }) {
+function ThemeReportForm({ id, revision }: { id: string; revision: string }) {
   const action = useAction();
   const load = useCallback((signal: AbortSignal) => accountRequest<{ submissions: boolean; profile: unknown }>("state", "GET", undefined, signal), []);
   const state = useRequest(load);
@@ -199,7 +199,7 @@ function ThemeReportForm({ id }: { id: string }) {
       const form = event.currentTarget;
       const reason = new FormData(form).get("reason");
       void action.run(async () => {
-        await accountRequest(`themes/${encodeURIComponent(id)}/report`, "POST", { reason });
+        await accountRequest(`themes/${encodeURIComponent(id)}/report`, "POST", { reason, revision });
         form.reset();
       });
     }}><Reason /><button disabled={action.busy}>Send report</button></form> : <a href="/account">Sign in to report</a>}

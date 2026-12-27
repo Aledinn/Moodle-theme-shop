@@ -24,6 +24,11 @@ function compose(command, { input, capture = false } = {}) {
       SHOP_LIMIT_AUTH_NEW_ACCOUNT: "60",
       SHOP_LIMIT_AUTH_ACCOUNT: "60",
       SHOP_LIMIT_REGISTER_IP: "100",
+      // The setup exercises many unrelated account settings before comments.
+      // Keep dedicated limiter assertions in the focused integration tests.
+      SHOP_LIMIT_WRITE_IP: "200",
+      SHOP_LIMIT_WRITE_ACCOUNT: "60",
+      SHOP_LIMIT_WRITE_NEW_ACCOUNT: "60",
       SHOP_RECOVERY_SMTP_ADDR: accountOrigin ? "mailpit:1025" : "",
       SHOP_RECOVERY_SMTP_FROM: accountOrigin ? "shop@example.test" : "",
     },

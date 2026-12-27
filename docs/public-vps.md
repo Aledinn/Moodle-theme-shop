@@ -64,8 +64,22 @@ are excluded.
 Run the [manual release workflow](../.github/workflows/publish-public-shop.yml)
 on `main` only after release authorization. It publishes the API and read-only
 website images as one version and prints both digest references. Record the
-source SHA and both digest references together. Use a read-only registry
-credential if the destination packages are private. Pull-request verification
+source SHA and both digest references together. For private GHCR packages,
+configure the server's root-owned mode-0600 `/etc/rancher/k3s/registries.yaml`
+with a dedicated packaging identity that can read the specific packages.
+
+```yaml
+configs:
+  "ghcr.io":
+    auth:
+      username: REGISTRY_READ_IDENTITY
+      password: REGISTRY_READ_TOKEN
+```
+
+Set the credential through the operator's secret store. Restart K3s during
+the rehearsal so containerd picks up the registry configuration. Verify
+pulling the two approved digests before touching the running workloads.
+[K3s private registry configuration](https://docs.k3s.io/installation/private-registry) Pull-request verification
 does not publish images or deploy.
 
 On the authorized host, use a checkout at the recorded release SHA. Preview,
@@ -147,11 +161,11 @@ they are dedicated to this deployment.
 Run Prometheus, Alertmanager, node exporter and blackbox exporter bound to
 loopback. Use the [blackbox configuration](../deploy/public-vps/blackbox.yml)
 to check HTTPS with certificate validation enabled. Install the [Prometheus template](../deploy/public-vps/prometheus.yml),
-replace `SHOP_DOMAIN` with the approved hostname, and copy the existing
-[app alerts](../deploy/kubernetes/overlays/monitoring/alerts.yml) alongside
-it as `shop-app-alerts.yml`. The app replica-count rule requires a trusted
-Kubernetes state-metrics scrape. Without it, use the public probe and API
-telemetry alerts for availability. Add the [VPS alerts](../deploy/public-vps/shop-vps-alerts.yml).
+replace `SHOP_DOMAIN` with the approved hostname, and install the
+[API alerts](../deploy/public-vps/shop-app-alerts.yml) and
+[VPS alerts](../deploy/public-vps/shop-vps-alerts.yml) alongside it.
+The public probe and API telemetry detect availability in this single-replica
+profile without a Kubernetes state-metrics dependency.
 Set Prometheus retention to 7 days and 1 GiB, and bound journald logs to
 256 MiB. Configure node exporter to read `/var/lib/prometheus/node-exporter`.
 Use the included metrics forwarding unit and a private restricted kubeconfig.

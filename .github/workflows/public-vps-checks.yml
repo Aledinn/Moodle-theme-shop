@@ -45,3 +45,13 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Shop verification CA'             -keyout "$RUNNER_TEMP/fixture.key" -out "$RUNNER_TEMP/shop-web-ca.pem"
           docker run --rm             -e SHOP_DOMAIN=shop.example.test -e SHOP_ACME_EMAIL=operator@example.test             -v "$PWD/deploy/public-vps/Caddyfile:/etc/caddy/Caddyfile:ro"             -v "$RUNNER_TEMP/shop-web-ca.pem:/etc/caddy/shop-web-ca.pem:ro"             caddy:2.10.2 validate --config /etc/caddy/Caddyfile --adapter caddyfile
           docker run --rm --entrypoint /bin/promtool             -v "$PWD/deploy/public-vps:/rules:ro" -w /rules             prom/prometheus:v3.10.0 test rules shop-vps-alerts.test.yml
+
+      - name: Confirm the public image excludes prototype assets and sample records
+        run: |
+          set -euo pipefail
+          docker build --build-arg VITE_PUBLIC_CATALOG_ONLY=true -t shop-vps-web-check apps/web
+          docker run --rm --entrypoint sh shop-vps-web-check -ec '
+            cd /usr/share/nginx/html
+            test ! -e design/hero && test ! -e design/themes && test ! -e design/brand
+            if grep -Fq "Campus Modern" assets/*.js; then exit 1; fi
+          '

@@ -1,3 +1,4 @@
+import { publicCatalogOnly } from "./site-profile";
 ﻿import sampleRecords from "./design-samples.json";
 import type { ThemeSummary } from "./api";
 
@@ -13,7 +14,7 @@ export interface CatalogTheme {
   version?: string;
 }
 
-export const designSamples: CatalogTheme[] = sampleRecords.map((theme) => ({
+export const designSamples: CatalogTheme[] = publicCatalogOnly ? [] : sampleRecords.map((theme) => ({
   id: theme.id,
   name: theme.name,
   author: theme.author,

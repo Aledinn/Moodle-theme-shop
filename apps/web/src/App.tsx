@@ -1,3 +1,4 @@
+import { publicCatalogOnly } from "./site-profile";
 import { ThemePreference } from "./ThemePreference";
 import { LegalLinks, LegalPage, legalLinks } from "./Legal";
 ﻿import { Account } from "./Account";
@@ -13,8 +14,6 @@ import {
   popularityBands,
 } from "./catalog";
 import type { Filters } from "./catalog";
-
-const publicCatalog = import.meta.env.VITE_PUBLIC_CATALOG_ONLY === "true";
 
 export function App() {
   if (legalLinks.some(link => link.path === window.location.pathname)) return <LegalPage path={window.location.pathname} />;
@@ -71,7 +70,7 @@ function InfoDialog({
 
 export function CatalogApp() {
   const sample =
-    !publicCatalog && new URLSearchParams(window.location.search).get("preview") === "design";
+    !publicCatalogOnly && new URLSearchParams(window.location.search).get("preview") === "design";
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterToggle = useRef<HTMLButtonElement>(null);
   const [filters, setFilters] = useState(() => defaultFilters(sample));
@@ -200,7 +199,7 @@ export function CatalogApp() {
           href={sample ? "/?preview=design" : "/"}
           aria-label="Moodle Theme Marketplace home"
         >
-          {!publicCatalog && <img className="brand__mark" src="/design/brand/logo-mark.svg" alt="" />}
+          {!publicCatalogOnly && <img className="brand__mark" src="/design/brand/logo-mark.svg" alt="" />}
           <span className="brand__title">
             MOODLE THEME
             <br />
@@ -231,9 +230,9 @@ export function CatalogApp() {
           )}
           <button onClick={guide}>HOW IT WORKS</button>
           <button onClick={guide}>GUIDES</button>
-          {!publicCatalog && <a href="/account">Account</a>}
+          {!publicCatalogOnly && <a href="/account">Account</a>}
         </nav>
-        {!publicCatalog && <a className="saved-link" href={sample ? "/" : "/?preview=design"}>
+        {!publicCatalogOnly && <a className="saved-link" href={sample ? "/" : "/?preview=design"}>
           <Icon name="star" />
           {sample ? "LIVE CATALOG" : "DESIGN SAMPLES"}
         </a>}
@@ -259,7 +258,7 @@ export function CatalogApp() {
           </p>
         </div>
         <div className="hero__visual" aria-hidden="true">
-          {!publicCatalog && <img className="hero__building" src="/design/hero/university-collage-reference-crop.png" alt="" />}
+          {!publicCatalogOnly && <img className="hero__building" src="/design/hero/university-collage-reference-crop.png" alt="" />}
           <div className="hero__slash" />
           <div className="hero__keywords">
             UNIVERSITY

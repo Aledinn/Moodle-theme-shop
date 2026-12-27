@@ -51,6 +51,10 @@ func run() error {
 		db.Close()
 		return err
 	}
+	if err := accountService.ConfigureAbuse(); err != nil {
+		db.Close()
+		return err
+	}
 	accountService.UseRecoveryProxyMode(os.Getenv("SHOP_RECOVERY_BEHIND_PROXY") == "true")
 	router := accountService.Handler(themes.NewRouter(store))
 

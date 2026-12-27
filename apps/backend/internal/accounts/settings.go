@@ -102,12 +102,13 @@ func (s *Service) authenticated(r *http.Request, tx *sql.Tx, lock bool) (user, s
 func (s *Service) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	result := struct {
 		Enabled       bool     `json:"enabled"`
+		AbuseControls bool     `json:"abuseControls"`
 		Submissions   bool     `json:"submissions"`
 		Registration  bool     `json:"registration"`
 		RecoveryEmail bool     `json:"recoveryEmailAvailable"`
 		Profile       *profile `json:"profile"`
 		Agreement     string   `json:"agreement"`
-	}{Enabled: s.web != nil, Submissions: s.web != nil && !s.production, Registration: s.registration, RecoveryEmail: s.mail != nil, Agreement: agreementVersion}
+	}{Enabled: s.web != nil, AbuseControls: s.abuse != nil, Submissions: s.web != nil && !s.production, Registration: s.registration, RecoveryEmail: s.mail != nil, Agreement: agreementVersion}
 	if !result.Enabled || s.cookieHash(r, "session") == nil {
 		return result, nil
 	}

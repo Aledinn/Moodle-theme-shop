@@ -1,4 +1,4 @@
-import { Moderation, Submissions } from "./Moderation";
+import { Moderation, NetworkRestrictions, Submissions } from "./Moderation";
 import { accountRequest } from "./account-request";
 import { LegalLinks, legal } from "./Legal";
 import { useEffect, useRef, useState } from "react";
@@ -19,6 +19,7 @@ type AccountState = {
   enabled: boolean;
   registration: boolean;
   submissions: boolean;
+  abuseControls: boolean;
   recoveryEmailAvailable: boolean;
   agreement: string;
   profile: Profile | null;
@@ -251,6 +252,8 @@ export function Account() {
           {state?.submissions && <Submissions canSubmit={profile.agreementCurrent} />}
           {state?.submissions && (profile.role === "admin" || profile.role === "moderator") &&
             <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />}
+          {state?.abuseControls && (profile.role === "admin" || profile.role === "moderator") &&
+            <NetworkRestrictions verify={() => ceremony("verify")} />}
           <button type="button" disabled={busy} onClick={() => void perform(
             signOut, "Signed out.",
           )}>Sign out</button>

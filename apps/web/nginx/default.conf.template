@@ -23,6 +23,7 @@ server {
     }
     location ^~ /api/ {
         # No URI suffix or rewrite: preserve /api and the query string.
+        proxy_set_header X-Shop-Client-IP $remote_addr;
         proxy_pass http://theme_api;
     }
 

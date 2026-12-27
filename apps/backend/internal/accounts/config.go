@@ -19,6 +19,7 @@ const sessionLifetime = 30 * 24 * time.Hour
 const recentWindow = 5 * time.Minute
 
 type Service struct {
+	abuse               *abuseControls
 	db                  *sql.DB
 	mail                *recoveryMailer
 	web                 *webauthn.WebAuthn
@@ -103,5 +104,12 @@ func (s *Service) CheckReady(ctx context.Context) error {
         LEFT JOIN shop_theme_reports report ON false
         LEFT JOIN shop_theme_report_evidence evidence ON false
         LEFT JOIN shop_moderation_appeals appeal ON false LIMIT 0`)
+	if err != nil || s.abuse == nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `SELECT created_at FROM shop_accounts LIMIT 0`)
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, `SELECT c.hits, r.expires_at FROM shop_abuse_counters c LEFT JOIN shop_ip_restrictions r ON false LIMIT 0`)
+	}
 	return err
 }

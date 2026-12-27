@@ -50,9 +50,9 @@ func moderationDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	migrations, err := filepath.Glob("../../migrations/00[1-5]*.sql")
-	if err != nil || len(migrations) != 5 {
-		t.Fatalf("expected five migrations: %v (%v)", migrations, err)
+	migrations, err := filepath.Glob("../../migrations/00[1-9]*.sql")
+	if err != nil || len(migrations) < 6 {
+		t.Fatalf("expected moderation and abuse migrations: %v (%v)", migrations, err)
 	}
 	for _, migration := range migrations {
 		data, err := os.ReadFile(migration)

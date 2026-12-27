@@ -181,6 +181,7 @@ export function Moderation({ admin, verify }: { admin: boolean; verify: () => Pr
       {admin && <label>New role <select name="role"><option>member</option><option>moderator</option><option>admin</option></select></label>}
       <Reason /><button disabled={action.busy}>Apply account action</button>
     </form>
+
   </section>;
 }
 
@@ -208,5 +209,26 @@ function ThemeReportForm({ id, revision }: { id: string; revision: string }) {
       });
     }}><Reason /><button disabled={action.busy}>Send report</button></form> : <a href="/account">Sign in to report</a>}
     <ActionStatus {...action} />
+  </section>;
+}
+
+export function NetworkRestrictions({ verify }: { verify: () => Promise<void> }) {
+  const action = useAction();
+  return <section>
+    <h2>Temporary network restrictions</h2>
+    <p>Restricts writes from an address, which may be shared by multiple people. Browsing remains available.</p>
+    <button type="button" disabled={action.busy} onClick={() => void action.run(verify)}>Confirm passkey for network changes</button>
+    <ActionStatus {...action} />
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      void action.run(() => accountRequest("moderation/network-restrictions", "PUT", {
+        address: data.get("address"), hours: Number(data.get("hours")),
+      }));
+    }}>
+      <label>IP address <input name="address" required /></label>
+      <label>Hours (0 to remove) <input name="hours" type="number" min="0" max="48" defaultValue="1" required /></label>
+      <button disabled={action.busy}>Apply network restriction</button>
+    </form>
   </section>;
 }

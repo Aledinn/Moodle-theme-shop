@@ -61,6 +61,9 @@ func (s *Service) Handler(catalog http.Handler) http.Handler {
 	if s.web != nil && !s.production {
 		s.moderationRoutes(mux)
 	}
+	if s.web != nil && s.abuse != nil {
+		s.route(mux, "PUT", "/moderation/network-restrictions", s.restrictNetwork)
+	}
 	mux.Handle(apiPrefix+"/", http.NotFoundHandler())
 	if s.production || s.web != nil {
 		mux.HandleFunc("POST /themes", func(w http.ResponseWriter, r *http.Request) {
@@ -85,11 +88,25 @@ func (s *Service) route(mux *http.ServeMux, method, path string, run action) {
 			err = failure{403, "Request must come from the shop."}
 		default:
 			limit := int64(64 << 10)
+			if s.abuse != nil {
+				limit = s.abuse.bodyBytes
+			}
 			if path == "/submissions" || path == "/submissions/{id}" {
 				limit = themecontract.MaxBytes
+				if s.abuse != nil {
+					limit = s.abuse.uploadBytes
+				}
+			}
+			if method != "GET" && r.ContentLength > limit {
+				err = failure{413, "Request body exceeds the allowed size."}
+				break
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
-			result, err = run(w, r)
+			if method == "GET" {
+				result, err = run(w, r)
+			} else {
+				result, err = s.protectWrite(w, r, path, run)
+			}
 		}
 		if err != nil {
 			var f failure
@@ -158,6 +175,9 @@ func (s *Service) setCookie(w http.ResponseWriter, name, value string, life time
 	if life == 0 {
 		maxAge = -1
 	}
+	if name == "session" && life > 0 && s.abuse != nil {
+		value += "." + base64.RawURLEncoding.EncodeToString(s.abuse.digest("issued-session", value))
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName(name), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode,
@@ -166,10 +186,17 @@ func (s *Service) setCookie(w http.ResponseWriter, name, value string, life time
 
 func (s *Service) cookieHash(r *http.Request, name string) []byte {
 	cookie, err := r.Cookie(s.cookieName(name))
-	if err != nil || len(cookie.Value) != 43 {
+	if err != nil {
 		return nil
 	}
-	return tokenHash(cookie.Value)
+	value := cookie.Value
+	if name == "session" && s.abuse != nil {
+		value = s.issuedSession(r)
+	}
+	if len(value) != 43 {
+		return nil
+	}
+	return tokenHash(value)
 }
 
 func missing(err error, replacement error) error {

@@ -136,7 +136,9 @@ It remains unready until it can query the initialized catalog and, when accounts
 are configured, the account schema. To serve account endpoints, set
 `SHOP_PUBLIC_ORIGIN` in the operator-managed production API ConfigMap to the
 exact deployed browser origin, such as `https://shop.example.org`. The backend
-derives the WebAuthn RP ID from that origin's hostname. Keep public registration
+derives the WebAuthn RP ID from that origin's hostname. Before enabling
+account routes, configure the shared key and trusted gateway addresses in
+[abuse controls](abuse-controls.md). Keep public registration
 disabled pending [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42) and operator approval of the policy documents.
 See the [account lifecycle](accounts.md) for retention, recovery and optional production SMTP setup.
 

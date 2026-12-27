@@ -6,3 +6,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     public.shop_recovery_codes, public.shop_recovery_tokens, public.shop_recovery_limits
     TO shop_app;
 GRANT SELECT ON TABLE public.shop_theme_submissions, public.shop_theme_reports, public.shop_theme_report_evidence, public.shop_moderation_appeals TO shop_app;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.shop_abuse_counters TO shop_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.shop_ip_restrictions TO shop_app;
+GRANT INSERT ON TABLE public.shop_moderation_audit TO shop_app;

@@ -4,6 +4,7 @@ umask 077
 
 : "${SHOP_BACKUP_MOUNT:?Set the off-host backup mountpoint}"
 : "${SHOP_BACKUP_SOURCE_DSN:?Set the TLS-verified catalog reader DSN}"
+: "${SHOP_BACKUP_EXPECTED_CLUSTER_ID:?Set the approved CockroachDB source UUID}"
 : "${SHOP_BACKUP_CONTEXT:?Set the private Kubernetes context}"
 : "${SHOP_BACKUP_KUBECONFIG:?Set the restricted port-forward kubeconfig}"
 : "${SHOP_BACKUP_RETENTION_DAYS:=14}"
@@ -28,6 +29,7 @@ metric_dir=/var/lib/prometheus/node-exporter
 metric="$metric_dir/shop-backup.prom"
 
 forward_pid=
+forward_log=
 metric_tmp=
 cleanup() {
   result=$?
@@ -35,24 +37,35 @@ cleanup() {
     kill "$forward_pid" 2>/dev/null || true
     wait "$forward_pid" 2>/dev/null || true
   fi
+  if [[ -n $forward_log ]]; then rm -f -- "$forward_log"; fi
   if [[ -n $metric_tmp ]]; then rm -f -- "$metric_tmp"; fi
   exit "$result"
 }
 trap cleanup EXIT
 
+forward_log=$(mktemp)
 kubectl --kubeconfig "$SHOP_BACKUP_KUBECONFIG" --context "$SHOP_BACKUP_CONTEXT" \
-  -n moodle-shop-production port-forward --address 127.0.0.1 pod/db-0 32658:26257 &
+  -n moodle-shop-production port-forward --address 127.0.0.1 pod/db-0 32658:26257 > "$forward_log" 2>&1 &
 forward_pid=$!
-# Confirm this specific forwarding process is listening before connecting.
+forward_ready=false
 for attempt in {1..20}; do
-  if (exec 3<>/dev/tcp/127.0.0.1/32658) 2>/dev/null; then break; fi
-  kill -0 "$forward_pid"
+  if ! kill -0 "$forward_pid"; then
+    printf '%s\n' 'The requested backup SQL forward failed to start.' >&2
+    exit 1
+  fi
+  if grep -Fq 'Forwarding from 127.0.0.1:32658 -> 26257' "$forward_log"; then
+    forward_ready=true
+    break
+  fi
   sleep 1
 done
-kill -0 "$forward_pid"
+if [[ $forward_ready != true ]]; then
+  printf '%s\n' 'The requested backup SQL forward did not become ready.' >&2
+  exit 1
+fi
 stamp=$(date -u +%Y%m%dT%H%M%S%3NZ)
 artifact="$backup_dir/catalog-$stamp.json"
-/usr/local/bin/shop-catalog-recovery backup --timeout 2m --file "$artifact"
+/usr/local/bin/shop-catalog-recovery backup --timeout 2m --source-cluster-id "$SHOP_BACKUP_EXPECTED_CLUSTER_ID" --file "$artifact"
 # Verify the new file exists off-host before cleaning older snapshots.
 test -s "$artifact"
 if [[ -n $SHOP_LAST_VERIFIED_BACKUP ]]; then

@@ -147,9 +147,11 @@ Verify the mount starts automatically after a reboot. Install the two backup scr
 `/usr/local/libexec/shop-backup-failed`, then install the matching three
 systemd unit files from the same directory.
 
-Set `SHOP_BACKUP_MOUNT`, `SHOP_BACKUP_SOURCE_DSN`, `SHOP_BACKUP_CONTEXT`,
+Set `SHOP_BACKUP_MOUNT`, `SHOP_BACKUP_SOURCE_DSN`, `SHOP_BACKUP_EXPECTED_CLUSTER_ID`,
+`SHOP_BACKUP_CONTEXT`,
 `SHOP_BACKUP_KUBECONFIG` and optionally `SHOP_BACKUP_RETENTION_DAYS` in
-`/etc/moodle-shop/backup.env`. Start the service once and confirm it created
+`/etc/moodle-shop/backup.env`. Record the UUID from the approved production cluster before installing the
+service. A mismatch fails before exporting data. Start the service once and confirm it created
 a complete off-host catalog file. Enable the timer only after this check.
 Restore from an isolated cluster using [the catalog recovery guide](database-recovery.md)
 and confirm catalog, details and portable download. Record actual restoration

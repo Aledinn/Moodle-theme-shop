@@ -68,6 +68,8 @@ try {
     const sortFilter = appearance.getByRole("button", { name: "Sort and filter" });
     const themeBackground = () => appearance.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
     assert.equal(await themeBackground(), "rgb(25, 27, 32)");
+    const strapline = appearance.locator(".hero__copy p");
+    assert.equal(await strapline.evaluate((p) => getComputedStyle(p).backgroundColor), await themeBackground());
     assert.equal(await sortFilter.getAttribute("aria-expanded"), "false");
     assert.equal(await appearance.getByRole("searchbox").count(), 0);
     await sortFilter.focus();
@@ -87,6 +89,7 @@ try {
 
     await appearancePicker.selectOption("light");
     assert.equal(await themeBackground(), "rgb(248, 242, 232)");
+    assert.equal(await strapline.evaluate((p) => getComputedStyle(p).backgroundColor), await themeBackground());
     await appearance.reload();
     assert.equal(await appearancePicker.inputValue(), "light");
     assert.equal(await themeBackground(), "rgb(248, 242, 232)");

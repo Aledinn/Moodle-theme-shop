@@ -155,12 +155,15 @@ summary:focus-visible {
   white-space: nowrap;
 }
 .hero__copy p {
+  width: fit-content;
+  max-width: 100%;
+  padding-inline-end: 0.4rem;
+  background: var(--paper);
   font-weight: 600;
   margin: 12px 0 0;
   font-size: 14px;
   line-height: 1.45;
   letter-spacing: 1.8px;
-  white-space: nowrap;
 }
 .hero__visual {
   position: absolute;
@@ -640,8 +643,9 @@ summary:focus-visible {
     font-size: clamp(45px, 5.7vw, 65px);
   }
   .hero__copy p {
+    max-width: min(100%, 34vw);
     font-size: 11px;
-    letter-spacing: 2px;
+    letter-spacing: 1.5px;
   }
   .hero__keywords {
     right: 15px;

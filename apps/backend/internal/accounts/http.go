@@ -190,12 +190,8 @@ func (s *Service) cookieHash(r *http.Request, name string) []byte {
 		return nil
 	}
 	value := cookie.Value
-	if name == "session" && len(value) != 43 {
-		issued := s.issuedSession(r)
-		if issued == "" {
-			return nil
-		}
-		value = issued
+	if name == "session" && s.abuse != nil {
+		value = s.issuedSession(r)
 	}
 	if len(value) != 43 {
 		return nil

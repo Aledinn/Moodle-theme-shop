@@ -92,7 +92,6 @@ func (s *Service) ConfigureAbuse() error {
 		{"community", 360, 24, 12, 3},
 		{"write", 600, 40, 20, 6},
 		{"logout", 600, 60, 10, 10},
-		{"logout_legacy", 120, 10, 10, 10},
 	} {
 		configured := defaults
 		for _, bound := range []struct {
@@ -232,11 +231,7 @@ func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path stri
 		if s.cookieHash(r, "session") == nil {
 			return run(w, r)
 		}
-		if s.issuedSession(r) != "" {
-			concurrent = c.logoutConcurrent
-		} else {
-			policy = c.policies["logout_legacy"]
-		}
+		concurrent = c.logoutConcurrent
 	}
 	select {
 	case concurrent <- struct{}{}:
@@ -352,7 +347,7 @@ func (s *Service) chargeAbuse(r *http.Request, policy abusePolicy, peer netip.Ad
 	// Include the bucket in address counter identifiers to prevent linkage
 	// across time windows. Restrictions use a distinct, expiring identifier.
 	ip := peer.String()
-	if policy.name != "logout" && policy.name != "logout_legacy" {
+	if policy.name != "logout" {
 		var restricted bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_ip_restrictions
 			WHERE subject=$1 AND expires_at>now())`, s.abuse.digest("restriction", ip)).Scan(&restricted); err != nil {

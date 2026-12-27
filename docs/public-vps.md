@@ -1,0 +1,180 @@
+# One-VPS public catalog
+
+Use this profile for the curated read-only catalog on a dedicated Ubuntu 24.04
+LTS amd64 VPS with systemd. The initial sizing target is 4 vCPU, 8 GiB RAM and
+80 GiB SSD. Budget approximately 2 GiB and 25 GiB for K3s and its images, 2 GiB
+and 25 GiB for CockroachDB and data, 1 GiB and 5 GiB for private monitoring, and
+the remainder for the website, edge, upgrades and operating-system headroom.
+The baseline is K3s v1.36.2+k3s1, Caddy 2.10 or later in the supported 2.x series,
+and CockroachDB v25.4.17 as pinned by the production overlay. Record the exact
+host package and runtime versions in the deployment log. Verify vendor support
+and apply security updates using the rehearsal checklist before changing pins.
+A single VPS has no host-level high availability.
+[K3s requirements](https://docs.k3s.io/installation/requirements) ·
+[Ubuntu 24.04 support](https://documentation.ubuntu.com/release-notes/24.04/) ·
+[Caddy HTTPS](https://caddyserver.com/docs/automatic-https)
+
+Estimate recurring hosting at USD 20–50/month, an independent backup
+destination at USD 3–10/month and domain registration at USD 10–30/year.
+These are planning allowances. Confirm actual prices, traffic charges and
+retention costs with the chosen providers before purchase.
+
+## Owner-controlled setup
+
+Provider purchase, paid resources, DNS edits, release publication and public
+rollout each require owner authorization. Record the host identity, approved
+domain, ACME registration email, SSH operator network, off-host storage, alert
+webhook and approved release digests. Use a disposable owned server for the
+first rehearsal. Install updated packages from the OS repositories and use an
+individual privileged operator account.
+
+Configure both provider and host firewalls before K3s. Permit SSH only from
+the operator network, public TCP 80/443, established replies, and the
+pod/service traffic required by K3s. Do not expose node API, kubelet,
+CockroachDB, monitoring or SSH publicly. Apply the same boundary to IPv6 if
+enabled and confirm there is no directly reachable node port. Install
+`sshd-shop.conf` as a site drop-in, run `sshd -t`, and verify a second
+key-authenticated session before closing the original. Key-based access and
+private local administration are required for initial provisioning. Follow
+the K3s firewall guidance for the selected pod and service CIDRs.
+[K3s networking and firewall requirements](https://docs.k3s.io/installation/requirements#networking)
+
+Place [k3s-config.yaml](../deploy/public-vps/k3s-config.yaml) at
+`/etc/rancher/k3s/config.yaml`. Download and verify the chosen official K3s
+release, then use the version-pinned K3s systemd installation procedure.
+Leave the K3s data directory and local-path provisioner on persistent SSD
+storage at `/var/lib/rancher/k3s`. Keep the admin kubeconfig root-readable only.
+Caddy retains ACME state at `/var/lib/caddy`. Keep credentials and operator
+configuration under `/etc/moodle-shop` with service-specific permissions.
+[K3s installation options](https://docs.k3s.io/installation/configuration)
+
+Provision certificate-authenticated CockroachDB roles, secrets, and schema
+from [the production profile](production-kubernetes.md). Use a dedicated
+production SQL CA. For the private web hop, issue a separate certificate with
+SAN `shop-web.internal` from an operator-managed production CA and install it
+in `shop-web-tls`. Install that CA's trust bundle as
+`/etc/caddy/shop-web-ca.pem`. Keep both CA keys offline. Apply the production
+namespace and create its Secrets before rendering the public overlay. Leave
+`SHOP_PUBLIC_ORIGIN` unset for this initial release. The edge permits catalog
+reads, assets, and policy pages only. Account routes, writes and design samples
+are excluded.
+
+## Release, rollback and public routing
+
+Run the [manual release workflow](../.github/workflows/publish-public-shop.yml)
+on `main` only after release authorization. It publishes the API and read-only
+website images as one version and prints both digest references. Record the
+source SHA and both digest references together. Use a read-only registry
+credential if the destination packages are private. Pull-request verification
+does not publish images or deploy.
+
+On the authorized host, use a checkout at the recorded release SHA. Preview,
+validate and apply the digest pair from the repository root:
+
+```bash
+bash deploy/public-vps/release.sh render "$CTX" "$API_DIGEST_REF" "$WEB_DIGEST_REF"
+bash deploy/public-vps/release.sh check "$CTX" "$API_DIGEST_REF" "$WEB_DIGEST_REF"
+bash deploy/public-vps/release.sh apply "$CTX" "$API_DIGEST_REF" "$WEB_DIGEST_REF"
+kubectl --context "$CTX" -n moodle-shop-production rollout status statefulset/db --timeout=180s
+```
+
+On first install, apply each SQL migration as documented in the production
+guide before waiting for API readiness. For upgrades, take and verify an
+off-host backup first. Apply only migrations shown to be backward-compatible
+with the preceding release if using image rollback. After a successful rollout
+and verification, mark the digest pair as last known good. If either deployment
+or public checks fail, reapply the previous checkout and digest pair in the
+same way, then repeat the rollout and public checks. A schema-incompatible
+rollback requires the isolated restoration procedure below.
+
+Caddy terminates public TLS and automatically issues, renews and redirects
+HTTP to HTTPS. Configure its systemd environment with `SHOP_DOMAIN` and
+`SHOP_ACME_EMAIL`, then install [Caddyfile](../deploy/public-vps/Caddyfile)
+as the service configuration. Validate it as the Caddy service user. The
+private ClusterIP `10.43.0.80:443` is reserved for the website, and Caddy
+verifies the upstream hostname and production CA. Use the ACME staging
+endpoint for a DNS rehearsal, then switch to the default trusted issuer for
+production. After authorization, point the domain to the host and verify
+both public ports from outside the management network. Publish AAAA only
+if IPv6 is actually routed and its firewall has been verified.
+[Caddy automatic issuance and renewal](https://caddyserver.com/docs/automatic-https)
+
+## Backup, restore and recovery
+
+Build the existing `catalog-recovery` command from the approved release with
+Go 1.26.4 and install it as `/usr/local/bin/shop-catalog-recovery`. Create a
+dedicated certificate-authenticated `shop_backup` role using
+[grant-backup.sql](../deploy/public-vps/grant-backup.sql). Use the same
+verified SQL TLS settings as the production profile, except connect to
+`127.0.0.1:32658` using the backup identity. Give the backup account a
+private Kubernetes kubeconfig with only namespace-scoped pod discovery and
+port-forward permissions required for the database pod. Keep it separate
+from the API metrics forward's kubeconfig.
+
+Mount an approved separate-host NFS, CIFS or SSHFS destination at a dedicated
+mountpoint. For NFS/CIFS use a private network and encrypted
+transport or a VPN. For SSHFS, pin the storage server's SSH host key.
+Confirm independent failure domains, filesystem hard-link support,
+encryption and off-host capacity. Create OS user and group `shop-backup`,
+make the dedicated mount and Prometheus textfile directory writable by that
+user, and add the configured mount to the backup service's
+`ReadWritePaths` drop-in. Install the two backup scripts as
+`/usr/local/libexec/shop-catalog-backup` and
+`/usr/local/libexec/shop-backup-failed`, then install the matching three
+systemd unit files from the same directory.
+
+Set `SHOP_BACKUP_MOUNT`, `SHOP_BACKUP_SOURCE_DSN`, `SHOP_BACKUP_CONTEXT`,
+`SHOP_BACKUP_KUBECONFIG` and optionally `SHOP_BACKUP_RETENTION_DAYS` in
+`/etc/moodle-shop/backup.env`. Start the service once and confirm it created
+a complete off-host catalog file. Enable the timer only after this check.
+Restore from an isolated cluster using [the catalog recovery guide](database-recovery.md)
+and confirm catalog, details and portable download. Record actual restoration
+time and set `SHOP_LAST_VERIFIED_BACKUP` to the verified filename to enable
+retention while preserving that file. No account data is expected in this
+initial profile. Never use the catalog-only backup to claim account recovery.
+
+For full-server recovery, provision another authorized VPS and repeat the
+pinned installation and secret bootstrap. Restore the verified catalog into
+the fresh isolated DB, validate privately, then approve DNS cutover and
+issue the public certificate. Keep the prior host's storage until the
+operator accepts the restored data. For teardown, revoke service credentials,
+remove the DNS records after approval, securely retire storage on the
+chosen retention schedule and cancel provider resources only after confirming
+they are dedicated to this deployment.
+
+## Private alerts and rehearsal
+
+Run Prometheus, Alertmanager, node exporter and blackbox exporter bound to
+loopback. Use the [blackbox configuration](../deploy/public-vps/blackbox.yml)
+to check HTTPS with certificate validation enabled. Install the [Prometheus template](../deploy/public-vps/prometheus.yml),
+replace `SHOP_DOMAIN` with the approved hostname, and copy the existing
+[app alerts](../deploy/kubernetes/overlays/monitoring/alerts.yml) alongside
+it as `shop-app-alerts.yml`. The app replica-count rule requires a trusted
+Kubernetes state-metrics scrape. Without it, use the public probe and API
+telemetry alerts for availability. Add the [VPS alerts](../deploy/public-vps/shop-vps-alerts.yml).
+Set Prometheus retention to 7 days and 1 GiB, and bound journald logs to
+256 MiB. Configure node exporter to read `/var/lib/prometheus/node-exporter`.
+Use the included metrics forwarding unit and a private restricted kubeconfig.
+Keep the operator webhook in `/etc/moodle-shop/alerts-webhook-url`,
+readable only by Alertmanager, and load the supplied
+[Alertmanager configuration](../deploy/public-vps/alertmanager.yml).
+Access metrics through an authenticated SSH tunnel only. Configure a second
+reachability probe outside the VPS's failure domain with the same operator
+destination to catch total host loss.
+
+Use the following checklist first on owned disposable infrastructure and
+then for the approved release. Record evidence and timestamps for each item.
+
+1. Install fresh and verify public HTTP redirects to publicly trusted HTTPS.
+   Verify the configured issuer and certificate renewal with an ACME staging
+   rehearsal. Check public catalog, details, download and extension import
+   with the supported deployed shop origin and a synthetic Moodle host.
+2. Confirm account APIs, SQL, admin and metrics are unreachable externally.
+   Verify SSH is key-only and restricted to the management path.
+3. Restart the host and verify the database still serves the known fixture,
+   Caddy recovers, and timers and monitoring resume. Exercise a failed
+   image update on the disposable host and restore the preceding digest pair.
+4. Trigger an unreachable endpoint, disk/resource-pressure alert and a failed
+   backup using synthetic conditions on the disposable host. Verify fired
+   and resolved messages reach the approved destination. Complete an
+   isolated off-host restore before recording the release.

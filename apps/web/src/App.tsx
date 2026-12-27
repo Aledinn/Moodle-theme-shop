@@ -14,6 +14,8 @@ import {
 } from "./catalog";
 import type { Filters } from "./catalog";
 
+const publicCatalog = import.meta.env.VITE_PUBLIC_CATALOG_ONLY === "true";
+
 export function App() {
   if (legalLinks.some(link => link.path === window.location.pathname)) return <LegalPage path={window.location.pathname} />;
   if (window.location.pathname === "/account") return <Account />;
@@ -69,7 +71,7 @@ function InfoDialog({
 
 export function CatalogApp() {
   const sample =
-    new URLSearchParams(window.location.search).get("preview") === "design";
+    !publicCatalog && new URLSearchParams(window.location.search).get("preview") === "design";
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterToggle = useRef<HTMLButtonElement>(null);
   const [filters, setFilters] = useState(() => defaultFilters(sample));
@@ -198,11 +200,7 @@ export function CatalogApp() {
           href={sample ? "/?preview=design" : "/"}
           aria-label="Moodle Theme Marketplace home"
         >
-          <img
-            className="brand__mark"
-            src="/design/brand/logo-mark.svg"
-            alt=""
-          />
+          {!publicCatalog && <img className="brand__mark" src="/design/brand/logo-mark.svg" alt="" />}
           <span className="brand__title">
             MOODLE THEME
             <br />
@@ -233,12 +231,12 @@ export function CatalogApp() {
           )}
           <button onClick={guide}>HOW IT WORKS</button>
           <button onClick={guide}>GUIDES</button>
-          <a href="/account">Account</a>
+          {!publicCatalog && <a href="/account">Account</a>}
         </nav>
-        <a className="saved-link" href={sample ? "/" : "/?preview=design"}>
+        {!publicCatalog && <a className="saved-link" href={sample ? "/" : "/?preview=design"}>
           <Icon name="star" />
           {sample ? "LIVE CATALOG" : "DESIGN SAMPLES"}
-        </a>
+        </a>}
         <button
           className="masthead__external"
           onClick={guide}
@@ -261,11 +259,7 @@ export function CatalogApp() {
           </p>
         </div>
         <div className="hero__visual" aria-hidden="true">
-          <img
-            className="hero__building"
-            src="/design/hero/university-collage-reference-crop.png"
-            alt=""
-          />
+          {!publicCatalog && <img className="hero__building" src="/design/hero/university-collage-reference-crop.png" alt="" />}
           <div className="hero__slash" />
           <div className="hero__keywords">
             UNIVERSITY

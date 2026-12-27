@@ -1,0 +1,50 @@
+name: Publish public shop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (vMAJOR.MINOR.PATCH)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: public-shop-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release coordinates
+        env:
+          SHOP_RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$SHOP_RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - name: Publish both images
+        env:
+          SHOP_RELEASE_VERSION: ${{ inputs.version }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64 --push -f apps/backend/dockerfile \
+            -t "$registry/api:$SHOP_RELEASE_VERSION" --metadata-file "$RUNNER_TEMP/shop-api.json" .
+          docker buildx build --platform linux/amd64 --push --build-arg VITE_PUBLIC_CATALOG_ONLY=true \
+            -t "$registry/web:$SHOP_RELEASE_VERSION" --metadata-file "$RUNNER_TEMP/shop-web.json" apps/web
+          {
+            printf 'Source commit `%s`\n\n' "$GITHUB_SHA"
+            for image in api web; do
+              digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/shop-$image.json")
+              printf '`%s/%s@%s`\n' "$registry" "$image" "$digest"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

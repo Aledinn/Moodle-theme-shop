@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,7 +90,8 @@ func TestAbuseBudgetsAcrossReplicas(t *testing.T) {
 			return nil, nil
 		})
 		if want == 429 {
-			if err != abuseDenied || w.Header().Get("Retry-After") == "" {
+			var denied failure
+			if !errors.As(err, &denied) || denied.status != 429 || w.Header().Get("Retry-After") == "" {
 				t.Fatalf("expected bounded 429, got %v, headers %v", err, w.Header())
 			}
 		} else if err != nil {

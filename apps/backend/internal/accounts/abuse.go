@@ -40,6 +40,11 @@ type abuseControls struct {
 }
 
 var abuseDenied = failure{429, "Too many requests. Try again later."}
+
+type networkRestriction struct{ expires time.Time }
+
+func (networkRestriction) Error() string { return "temporary network restriction" }
+
 var abuseUnavailable = failure{503, "Request protection is temporarily unavailable."}
 
 func (s *Service) ConfigureAbuse() error {
@@ -258,6 +263,12 @@ func (s *Service) protectWrite(w http.ResponseWriter, r *http.Request, path stri
 		}
 	}
 	if err != nil {
+		var restriction networkRestriction
+		if errors.As(err, &restriction) {
+			retry := int(restriction.expires.Sub(now).Seconds()) + 1
+			w.Header().Set("Retry-After", strconv.Itoa(max(1, retry)))
+			return nil, failure{429, "Writes from this network are temporarily restricted."}
+		}
 		if errors.Is(err, abuseDenied) {
 			retry := int(bucket.Add(abuseWindow).Sub(now).Seconds()) + 1
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, retry)))
@@ -348,13 +359,14 @@ func (s *Service) chargeAbuse(r *http.Request, policy abusePolicy, peer netip.Ad
 	// across time windows. Restrictions use a distinct, expiring identifier.
 	ip := peer.String()
 	if policy.name != "logout" {
-		var restricted bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_ip_restrictions
-			WHERE subject=$1 AND expires_at>now())`, s.abuse.digest("restriction", ip)).Scan(&restricted); err != nil {
-			return err
+		var expiry time.Time
+		err := tx.QueryRowContext(ctx, `SELECT expires_at FROM shop_ip_restrictions
+			WHERE subject=$1 AND expires_at>now()`, s.abuse.digest("restriction", ip)).Scan(&expiry)
+		if err == nil {
+			return networkRestriction{expires: expiry}
 		}
-		if restricted {
-			return abuseDenied
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
 	}
 	windowIP := s.abuse.digest("ip:"+strconv.FormatInt(bucket.Unix(), 10), ip)

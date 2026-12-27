@@ -197,6 +197,16 @@ func (s *Service) changeComment(remove bool) action {
 			}
 			if state == "pending" {
 				next = "pending"
+			} else if next == "visible" {
+				var reported bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_comment_reports
+					WHERE comment_id=$1 AND revision::STRING=$2 AND resolution IS NULL)`, id, revision).
+					Scan(&reported); err != nil {
+					return err
+				}
+				if reported {
+					next = "pending"
+				}
 			}
 			_, err = tx.ExecContext(ctx, `UPDATE shop_theme_comments SET state=$2,body=$3,
 				revision=revision+1,edited_at=now() WHERE id=$1`, id, next, body)

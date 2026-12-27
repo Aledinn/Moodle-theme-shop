@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"moodle-theme-shop-backend/internal/themes"
 )
@@ -39,7 +40,9 @@ func TestThemeComments(t *testing.T) {
 			VALUES ($1,$1,$2,now()+INTERVAL '1 hour')`, name, tokenHash(token)); err != nil {
 			t.Fatal(err)
 		}
-		return token
+		w := httptest.NewRecorder()
+		s.setCookie(w, "session", token, time.Hour)
+		return w.Result().Cookies()[0].Value
 	}
 	owner, other, staff := seed("commenter", "member"), seed("reader", "member"), seed("reviewer", "moderator")
 	router := s.Handler(themes.NewRouter(themes.NewCockroachStore(db)))
@@ -122,6 +125,13 @@ func TestThemeComments(t *testing.T) {
 	last := load(collection+"?after="+*first.Next, "")
 	if len(last.Items) != 1 || last.Next != nil {
 		t.Fatalf("expected final page: %+v", last)
+	}
+	reported := first.Items[0]
+	request("POST", "comments/"+reported.ID+"/report", other, `{"reason":"Review the content","revision":"1"}`, 204)
+	request("PUT", "comments/"+reported.ID, owner, `{"body":"Reported then edited","revision":"1"}`, 204)
+	if strings.Contains(request("GET", collection, "", "", 200), "Reported then edited") ||
+		!strings.Contains(request("GET", "moderation/comments", staff, "", 200), "Reported then edited") {
+		t.Fatal("editing an actively reported comment bypassed the moderation queue")
 	}
 	edit := last.Items[0]
 	request("PUT", "comments/"+edit.ID, owner, `{"body":"Edited","revision":"1"}`, 204)

@@ -16,6 +16,24 @@ func recordAgreement(ctx context.Context, tx *sql.Tx, accountID string) error {
 	return err
 }
 
+func currentAgreement(ctx context.Context, tx *sql.Tx, accountID string) (bool, error) {
+	var current bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_agreements
+		WHERE account_id=$1 AND version=$2)`, accountID, agreementVersion).Scan(&current)
+	return current, err
+}
+
+func requireCurrentAgreement(ctx context.Context, tx *sql.Tx, accountID string) error {
+	current, err := currentAgreement(ctx, tx, accountID)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return failure{403, "Accept the current shop agreements first."}
+	}
+	return nil
+}
+
 func (s *Service) acceptAgreement(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var input struct {
 		Agreement string `json:"agreement"`

@@ -76,6 +76,13 @@ func (s *Service) themeComments(_ http.ResponseWriter, r *http.Request) (any, er
 	if !exists {
 		return nil, notFound
 	}
+	var canPost bool
+	if u.id != "" {
+		canPost, err = currentAgreement(ctx, tx, u.id)
+		if err != nil {
+			return nil, err
+		}
+	}
 	const pageSize = 10
 	rows, err := tx.QueryContext(ctx, `SELECT c.id::STRING,c.revision::STRING,coalesce(a.nickname,'Deleted account'),
 		c.body,c.state,coalesce(c.owner_id=$2,false),c.created_at,c.edited_at
@@ -90,7 +97,8 @@ func (s *Service) themeComments(_ http.ResponseWriter, r *http.Request) (any, er
 		Items    []commentView `json:"items"`
 		Next     *string       `json:"nextCursor"`
 		SignedIn bool          `json:"signedIn"`
-	}{Items: []commentView{}, SignedIn: u.id != ""}
+		CanPost  bool          `json:"canPost"`
+	}{Items: []commentView{}, SignedIn: u.id != "", CanPost: canPost}
 	for rows.Next() {
 		var item commentView
 		if err := rows.Scan(&item.ID, &item.Revision, &item.Nickname, &item.Body, &item.State,
@@ -131,6 +139,9 @@ func (s *Service) addComment(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, badRequest
 	}
 	_, err = s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
+		if err := requireCurrentAgreement(ctx, tx, u.id); err != nil {
+			return err
+		}
 		state, err := commentPublication(ctx, tx, u.id)
 		if err != nil {
 			return err
@@ -180,6 +191,9 @@ func (s *Service) changeComment(remove bool) action {
 				}
 				_, err := tx.ExecContext(ctx, `UPDATE shop_theme_comments SET state='deleted',body='',
 					revision=revision+1,edited_at=now() WHERE id=$1`, id)
+				return err
+			}
+			if err := requireCurrentAgreement(ctx, tx, u.id); err != nil {
 				return err
 			}
 			if state != "visible" && state != "pending" {

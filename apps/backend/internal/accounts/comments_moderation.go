@@ -66,7 +66,7 @@ func (s *Service) moderationComments(reports bool) action {
 		if !moderator(u) {
 			return nil, forbidden
 		}
-		query := `SELECT id::STRING,theme_id::STRING,revision::STRING,body,''::STRING,true
+		query := `SELECT id::STRING,theme_id::STRING,revision::STRING,body,''::STRING,owner_id IS NOT NULL
 			FROM shop_theme_comments WHERE id>$1 AND state='pending' ORDER BY id LIMIT 10`
 		if reports {
 			query = `SELECT r.id::STRING,c.theme_id::STRING,r.revision::STRING,r.body,r.reason,
@@ -119,6 +119,7 @@ func (s *Service) reviewComment(_ http.ResponseWriter, r *http.Request) (any, er
 		var updated string
 		err := tx.QueryRowContext(ctx, `UPDATE shop_theme_comments SET state=$1,revision=revision+1
 			WHERE id=$2 AND revision::STRING=$3 AND state='pending' AND owner_id IS DISTINCT FROM $4
+			AND ($1<>'visible' OR owner_id IS NOT NULL)
 			RETURNING id::STRING`, next, id, input.Revision, u.id).Scan(&updated)
 		if err != nil {
 			return missing(err, reviewConflict)

@@ -40,6 +40,9 @@ func TestThemeComments(t *testing.T) {
 			VALUES ($1,$1,$2,now()+INTERVAL '1 hour')`, name, tokenHash(token)); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := db.ExecContext(t.Context(), "INSERT INTO shop_agreements (account_id,version) VALUES ($1,$2)", name, agreementVersion); err != nil {
+			t.Fatal(err)
+		}
 		w := httptest.NewRecorder()
 		s.setCookie(w, "session", token, time.Hour)
 		return w.Result().Cookies()[0].Value
@@ -76,6 +79,11 @@ func TestThemeComments(t *testing.T) {
 	}
 	const original = `{"body":"<b>literal markup</b>","requestKey":"00000000-0000-0000-0000-000000000001"}`
 	request("POST", collection, "", original, 401)
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM shop_agreements WHERE account_id='commenter'"); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", collection, owner, original, 403)
+	request("POST", "agreements", owner, fmt.Sprintf(`{"agreement":%q,"accepted":true}`, agreementVersion), 204)
 	request("POST", collection, owner, original, 204)
 	request("POST", collection, owner, original, 204)
 	if got := load(collection, ""); len(got.Items) != 0 {
@@ -139,12 +147,27 @@ func TestThemeComments(t *testing.T) {
 	if last.Items[0].Edited == nil || last.Items[0].Body != "Edited" {
 		t.Fatalf("updated comment lacks edit information: %+v", last)
 	}
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM shop_agreements WHERE account_id='commenter'"); err != nil {
+		t.Fatal(err)
+	}
+	request("PUT", "comments/"+edit.ID, owner, `{"body":"Unaccepted edit","revision":"2"}`, 403)
 	request("DELETE", "comments/"+edit.ID, owner, "", 204)
 	request("DELETE", "comments/"+edit.ID, owner, "", 204)
 	if _, err := db.ExecContext(t.Context(), "UPDATE shop_accounts SET status='banned' WHERE id='commenter'"); err != nil {
 		t.Fatal(err)
 	}
 	request("POST", collection, owner, original, 401)
+	orphan := seed("orphaned", "member")
+	request("POST", collection, orphan, `{"body":"Private pending comment","requestKey":"00000000-0000-0000-0000-000000000022"}`, 204)
+	var pending []commentModerationView
+	if err := json.Unmarshal([]byte(request("GET", "moderation/comments", staff, "", 200)), &pending); err != nil || len(pending) != 2 {
+		t.Fatalf("expected two pending comments: %+v (%v)", pending, err)
+	}
+	request("DELETE", "settings", orphan, "", 204)
+	request("POST", "moderation/comments/"+pending[1].ID, staff, `{"action":"approve","reason":"Review","revision":"1"}`, 409)
+	if strings.Contains(request("GET", collection, "", "", 200), "Private pending comment") {
+		t.Fatal("account deletion exposed an ownerless pending comment")
+	}
 	if _, err := db.ExecContext(t.Context(), "DELETE FROM themes WHERE id=0"); err != nil {
 		t.Fatal(err)
 	}

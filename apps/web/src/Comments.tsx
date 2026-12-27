@@ -14,7 +14,7 @@ type Comment = {
   created: string;
   edited: string | null;
 };
-type CommentPage = { items: Comment[]; nextCursor: string | null; signedIn: boolean };
+type CommentPage = { items: Comment[]; nextCursor: string | null; signedIn: boolean; canPost: boolean };
 
 function Timestamp({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleString()}</time>;
@@ -55,10 +55,10 @@ export function ThemeComments({ id }: { id: string }) {
     <h2>Comments</h2>
     {state.status === "loading" && <p role="status">Loading comments…</p>}
     {state.status === "error" && <p role="alert">{state.message} <button type="button" onClick={() => setRetry((value) => value + 1)}>Retry</button></p>}
-    {state.data?.signedIn ? <form onSubmit={add}>
+    {state.data?.canPost ? <form onSubmit={add}>
       <label>Comment <textarea name="body" maxLength={2000} disabled={action.busy} required /></label>
       <button disabled={action.busy}>Post comment</button>
-    </form> : state.data && <a href="/account">Sign in to comment</a>}
+    </form> : state.data && <a href="/account">{state.data.signedIn ? "Accept the current agreements to comment" : "Sign in to comment"}</a>}
     <ActionStatus {...action} />
     {state.data?.items.length === 0 && <p>No comments on this page.</p>}
     {state.data?.items.map((item) => <article key={item.id}>
@@ -69,14 +69,14 @@ export function ThemeComments({ id }: { id: string }) {
       <p className="comment-body">{item.body}</p>
       {item.own ? <details key={item.revision}>
         <summary>Edit or delete comment</summary>
-        <form onSubmit={(event) => {
+        {state.data?.canPost && <form onSubmit={(event) => {
           event.preventDefault();
           const body = new FormData(event.currentTarget).get("body");
           void action.run(() => accountRequest(`comments/${item.id}`, "PUT", { body, revision: item.revision }));
         }}>
           <label>Edit comment <textarea name="body" defaultValue={item.body} maxLength={2000} required /></label>
           <button disabled={action.busy}>Save edit</button>
-        </form>
+        </form>}
         <button type="button" disabled={action.busy} onClick={() => void action.run(() =>
           accountRequest(`comments/${item.id}`, "DELETE"))}>Delete comment</button>
       </details> : state.data?.signedIn && <details>
@@ -117,7 +117,7 @@ export function CommentModeration() {
       <a href={`/themes/${item.themeId}`}>Theme {item.themeId}</a>
       <p className="comment-body">{item.body}</p>
       <form onSubmit={(event) => decision(event, `moderation/comments/${item.id}`, item.revision)}>
-        <Reason /><button value="approve" disabled={status.busy}>Approve comment</button>
+        <Reason />{item.current && <button value="approve" disabled={status.busy}>Approve comment</button>}
         <button value="hide" disabled={status.busy}>Reject comment</button>
       </form>
     </>}</PagedList>

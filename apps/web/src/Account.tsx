@@ -350,6 +350,7 @@ export function Account() {
           <section aria-labelledby="account-delete">
             <h2 id="account-delete">Delete account</h2>
             <p>Deletion removes your nickname, passkeys, recovery credentials and sessions from the active shop. Curated themes and their author text stay in the catalog and its backups. Deleted database rows may remain in database history until garbage collection.</p>
+            <p>Published comments remain visible under “Deleted account” until individually removed or their theme is removed. Staff can retain copies of reported revisions and moderation decisions after account deletion.</p>
             <label>
               <input type="checkbox" checked={confirmDelete} disabled={busy}
                 onChange={(event) => setConfirmDelete(event.currentTarget.checked)} />

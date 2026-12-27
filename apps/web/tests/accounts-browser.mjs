@@ -317,7 +317,7 @@ try {
 
   await staffPage.reload();
   const review = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Approve", exact: true }) });
-  await staffPage.getByRole("button", { name: "Confirm passkey" }).click();
+  await staffPage.getByRole("button", { name: "Confirm passkey", exact: true }).click();
   await staffPage.getByText("Saved.", { exact: true }).waitFor();
   await review.getByLabel("Reason").fill("Browser moderation check");
   await review.getByRole("button", { name: "Approve", exact: true }).click();

@@ -34,7 +34,6 @@ during its first 24 hours. Limits can be changed with
 | Community | 360 | 24 | 12 | 3 |
 | Write | 600 | 40 | 20 | 6 |
 | Logout | 600 | 60 | 10 | 10 |
-| Legacy logout | 120 | 10 | 10 | 10 |
 
 The backend takes at most 16 concurrent protected writes per replica
 (`SHOP_WRITE_CONCURRENCY`). Sign-out uses a separate pool of four and remains
@@ -76,3 +75,8 @@ new-account limits, and expired restrictions. On an owned deployment with a
 local mail sink, verify the peer received at the gateway, check that a forged
 `X-Shop-Client-IP` cannot change the attributed peer, and confirm ordinary
 catalog reads remain available from the same address during throttling.
+
+Enabling the shared abuse controls requires account holders with existing
+unsigned session cookies to sign in again. Roll the configuration out across
+replicas together. Existing inactive session rows age out under the configured
+session TTL, and normal sign-in issues the newly authenticated cookie.

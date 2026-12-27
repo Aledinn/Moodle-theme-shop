@@ -82,6 +82,10 @@ func TestThemeComments(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "DELETE FROM shop_agreements WHERE account_id='commenter'"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO shop_agreements (account_id,version)
+		VALUES ('commenter','2026-12-21-draft1')`); err != nil {
+		t.Fatal(err)
+	}
 	request("POST", collection, owner, original, 403)
 	request("POST", "agreements", owner, fmt.Sprintf(`{"agreement":%q,"accepted":true}`, agreementVersion), 204)
 	request("POST", collection, owner, original, 204)

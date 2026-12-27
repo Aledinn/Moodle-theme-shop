@@ -21,6 +21,11 @@ docker compose -f compose.local.yml -p shop-accounts-dev up --build --wait
 Use the same origin throughout a passkey's lifetime. Leaving the origin unset
 disables account flows. The production profile accepts only an explicit HTTPS
 origin and rejects the local registration switch. Registration requires current terms and content-rule acceptance on the server. Draft policy text and version are in `apps/web/src/Legal.tsx`; synchronize the version with `apps/backend/internal/accounts/agreements.go`. Archive previous wording, approve operator details and licence, and update the version for material changes.
+The [previous draft wording](https://github.com/Aledinn/Moodle-theme-shop/blob/920804dabfa77e8ab0e2380093d81c119e00ee9a/apps/web/src/Legal.tsx)
+records the `2026-12-21-draft1` terms and rules. Draft
+`2026-12-27-draft2` adds comment and report moderation and retention disclosures.
+Existing accounts must accept the current draft before posting or editing comments.
+
 Public activation also needs the abuse protections in
 [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42).
 

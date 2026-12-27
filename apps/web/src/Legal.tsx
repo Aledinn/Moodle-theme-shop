@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 // Draft configuration: approve and archive each revision before public launch.
 export const legal = {
-  version: "2026-12-21-draft1",
+  version: "2026-12-27-draft2",
   effectiveDate: "Pending operator approval",
   operator: "Pending operator name and address",
   contact: "Pending operator privacy, report and review contact",
@@ -40,7 +40,7 @@ export function LegalPage({ path }: { path: string }) {
       <p>Recovery email is optional. When configured, the delivery provider processes the address and a time-limited link for verification or recovery. A pending address expires after 20 minutes. Removing an address clears it from the active shop and revokes outstanding links. Deleted rows can remain in database history until garbage collection. Offline codes and recovery tokens are stored as hashes.</p>
       <h2>Security and retention</h2><p>Passkey verification is required. Session cookies are HttpOnly and SameSite Strict, Secure on HTTPS, and sessions are revocable and expire after 30 days. Challenges expire within three minutes; expired rows are swept hourly. Sensitive account changes require recent verification. Requests necessarily reach the service and its infrastructure; security measures cannot guarantee anonymity.</p>
       <p>Account deletion removes account data, acceptance records, passkeys, sessions and pending challenges and recovery credentials. Deleted rows can remain in database history until garbage collection. Curated themes and author text are retained separately. Catalog backups exclude account tables and follow the operator retention window with an exception for the last verified backup. No account snapshot workflow is provisioned. Any full database backup requires a reviewed expiry and deletion reconciliation policy before rollout.</p>
-      <p>Comments associate your nickname with the text and timestamps while the account exists. After deletion, published comments remain under “Deleted account” until removed by moderation or when the theme is removed. Pending comments are private to moderators. Reports and moderation reasons may retain a staff-only snapshot of the reported revision after deletion and are removed with the theme. Free-text content may itself contain information you entered.</p>
+      <p>Comments associate your nickname with the text and timestamps while the account exists. After deletion, published comments remain under “Deleted account” until removed by moderation or when the theme is removed. Pending comments are private to moderators. Reports may retain a staff-only snapshot of the reported revision after account deletion and are removed with the theme. A separate restricted moderation audit retains actions and decision reasons after removal. Free-text content may itself contain information you entered.</p>
       <h2>Recipients, transfers and rights</h2><p>Hosting and transfers: {legal.hosting}. Authorized operators may access service data as needed. Contact the operator for access, correction, erasure, restriction, portability, objection or complaints where applicable, including deletion when unable to sign in. You may also contact the applicable supervisory authority. Operator details and jurisdiction-specific rights and bases require approval.</p>
     </>}
     {path === "/content-rules" && <>

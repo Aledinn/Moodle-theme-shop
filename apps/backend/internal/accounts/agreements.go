@@ -7,7 +7,7 @@ import (
 )
 
 // Change this identifier whenever the required documents materially change.
-const agreementVersion = "2026-12-21-draft1"
+const agreementVersion = "2026-12-27-draft2"
 
 var agreementRequired = failure{400, "Read and accept the current Terms of Use and Content Rules before continuing."}
 

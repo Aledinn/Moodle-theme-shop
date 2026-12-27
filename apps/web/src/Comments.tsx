@@ -56,7 +56,7 @@ export function ThemeComments({ id }: { id: string }) {
     {state.status === "loading" && <p role="status">Loading comments…</p>}
     {state.status === "error" && <p role="alert">{state.message} <button type="button" onClick={() => setRetry((value) => value + 1)}>Retry</button></p>}
     {state.data?.signedIn ? <form onSubmit={add}>
-      <label>Comment <textarea name="body" maxLength={2000} required /></label>
+      <label>Comment <textarea name="body" maxLength={2000} disabled={action.busy} required /></label>
       <button disabled={action.busy}>Post comment</button>
     </form> : state.data && <a href="/account">Sign in to comment</a>}
     <ActionStatus {...action} />

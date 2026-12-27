@@ -26,6 +26,14 @@ function compose(command, { input, capture = false } = {}) {
       SHOP_LIMIT_REGISTER_IP: "100",
       // The setup exercises many unrelated account settings before comments.
       // Keep dedicated limiter assertions in the focused integration tests.
+      SHOP_LIMIT_MAIL_ACCOUNT: "60",
+      SHOP_LIMIT_MAIL_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_PROOF_ACCOUNT: "60",
+      SHOP_LIMIT_PROOF_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_LOGIN_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_COMMUNITY_IP: "200",
+      SHOP_LIMIT_COMMUNITY_ACCOUNT: "60",
+      SHOP_LIMIT_COMMUNITY_NEW_ACCOUNT: "60",
       SHOP_LIMIT_WRITE_IP: "200",
       SHOP_LIMIT_WRITE_ACCOUNT: "60",
       SHOP_LIMIT_WRITE_NEW_ACCOUNT: "60",

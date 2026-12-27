@@ -364,6 +364,7 @@ summary:focus-visible {
 }
 .view-toggle .is-active {
   background: var(--red);
+  box-shadow: inset 0 0 0 2px #fff;
 }
 .view-toggle .is-active img {
   filter: brightness(0) invert(1);
@@ -550,6 +551,9 @@ summary:focus-visible {
 .pagination .is-current {
   background: var(--red);
   color: white;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .pagination button:disabled {
   opacity: 0.33;

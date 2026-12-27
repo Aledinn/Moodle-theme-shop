@@ -1,6 +1,7 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getTheme } from "./api";
 import { fetchThemeDownload, saveThemeDownload } from "./download";
+import { ThemeEngagement } from "./Engagement";
 import { ThemeReport } from "./Moderation";
 import { useRequest } from "./useRequest";
 
@@ -78,6 +79,7 @@ export function ThemeDetails({ id }: { id: string }) {
             </div>
             {downloadError && <p role="alert">{downloadError}</p>}
           </article>
+          {state.data.publicationRevision && <ThemeEngagement id={id} />}
           {state.data.publicationRevision && <ThemeReport id={id} revision={state.data.publicationRevision} />}
           <section className="installation-guide" aria-labelledby="installation-heading">
             <h2 id="installation-heading">Use this theme in your browser</h2>

@@ -325,6 +325,21 @@ try {
 
   await submitter.reload();
   await submitter.getByRole("link", { name: "View published theme" }).click();
+  const themeURL = submitter.url();
+  await submitter.getByRole("button", { name: "Like", pressed: false }).click();
+  await submitter.getByRole("button", { name: "Like", pressed: true }).waitFor();
+  await submitter.getByRole("button", { name: "Save theme", pressed: false }).click();
+  await submitter.getByRole("button", { name: "Save theme", pressed: true }).waitFor();
+  await submitter.reload();
+  await submitter.getByRole("button", { name: "Like", pressed: true }).waitFor();
+  await submitter.getByRole("button", { name: "Save theme", pressed: true }).waitFor();
+  const visitor = await browser.newPage();
+  await visitor.goto(themeURL);
+  await visitor.getByText("1 like", { exact: true }).waitFor();
+  await visitor.getByRole("link", { name: "Sign in to like or save this theme" }).waitFor();
+  await submitter.goto(`${origin}/account`);
+  const saved = submitter.locator("section").filter({ has: submitter.getByRole("heading", { name: "Saved themes" }) });
+  await saved.getByRole("link").click();
   await submitter.getByRole("button", { name: "Report this theme" }).click();
   await submitter.getByLabel("Reason").fill("Browser theme report");
   await submitter.getByRole("button", { name: "Send report" }).click();

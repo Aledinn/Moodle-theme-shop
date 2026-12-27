@@ -9,3 +9,4 @@ GRANT SELECT ON TABLE public.shop_theme_submissions, public.shop_theme_reports, 
 GRANT SELECT, INSERT, UPDATE ON TABLE public.shop_abuse_counters TO shop_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.shop_ip_restrictions TO shop_app;
 GRANT INSERT ON TABLE public.shop_moderation_audit TO shop_app;
+GRANT SELECT, INSERT, DELETE ON TABLE public.shop_theme_likes, public.shop_saved_themes TO shop_app;

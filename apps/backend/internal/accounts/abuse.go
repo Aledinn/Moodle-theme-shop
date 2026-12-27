@@ -164,7 +164,7 @@ func abuseClass(path string) string {
 		return "proof"
 	case "/submissions", "/submissions/{id}":
 		return "upload"
-	case "/themes/{id}/report", "/submissions/{id}/appeal", "/themes/{id}/comment", "/comments/{id}", "/comments/{id}/report":
+	case "/themes/{id}/like", "/themes/{id}/save", "/themes/{id}/report", "/submissions/{id}/appeal", "/themes/{id}/comment", "/comments/{id}", "/comments/{id}/report":
 		return "community"
 	default:
 		return "write"

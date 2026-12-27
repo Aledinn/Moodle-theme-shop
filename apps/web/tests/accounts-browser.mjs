@@ -348,7 +348,13 @@ try {
   await staffPage.reload();
   const commentReview = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Approve comment" }) });
   await commentReview.getByLabel("Reason").fill("Reviewed plain text");
-  await commentReview.getByRole("button", { name: "Approve comment" }).click();
+  const [approval] = await Promise.all([
+    staffPage.waitForResponse((response) =>
+      new URL(response.url()).pathname.startsWith("/api/account/moderation/comments/") &&
+      response.request().method() === "POST"),
+    commentReview.getByRole("button", { name: "Approve comment" }).click(),
+  ]);
+  assert.equal(approval.status(), 204);
   await visitor.reload();
   await visitor.getByText("<b>plain text</b>", { exact: true }).waitFor();
   assert.equal(await visitor.locator(".comment-body b").count(), 0);

@@ -93,8 +93,14 @@ kubectl --context "$CTX" -n moodle-shop-production rollout status statefulset/db
 ```
 
 On first install, apply each SQL migration as documented in the production
-guide before waiting for API readiness. For upgrades, take and verify an
-off-host backup first. Apply only migrations shown to be backward-compatible
+guide before waiting for API readiness. Migrations initialize an empty catalog.
+Restore an operator-approved catalog artifact into the empty database using
+the [catalog restore procedure](database-recovery.md#restore-and-check-the-api)
+with the production TLS connection and the target cluster UUID. For rehearsal,
+create that artifact in a separate disposable source with the repository's
+synthetic theme fixture. Before opening the edge, verify an expected theme ID,
+details, and the portable bytes via a private forward. Record the approved
+artifact and theme IDs. For upgrades, take and verify an off-host backup first. Apply only migrations shown to be backward-compatible
 with the preceding release if using image rollback. After a successful rollout
 and verification, mark the digest pair as last known good. If either deployment
 or public checks fail, reapply the previous checkout and digest pair in the
@@ -129,10 +135,14 @@ Mount an approved separate-host NFS, CIFS or SSHFS destination at a dedicated
 mountpoint. For NFS/CIFS use a private network and encrypted
 transport or a VPN. For SSHFS, pin the storage server's SSH host key.
 Confirm independent failure domains, filesystem hard-link support,
-encryption and off-host capacity. Create OS user and group `shop-backup`,
-make the dedicated mount and Prometheus textfile directory writable by that
-user, and add the configured mount to the backup service's
-`ReadWritePaths` drop-in. Install the two backup scripts as
+encryption and off-host capacity. Configure a persistent network filesystem
+mount in `/etc/fstab` or a systemd mount unit. Create OS user and group
+`shop-backup` and grant it write access to the dedicated mount and Prometheus
+textfile directory. Install the
+[site drop-in template](../deploy/public-vps/shop-catalog-backup-site.conf.example)
+as `/etc/systemd/system/shop-catalog-backup.service.d/site.conf` and replace its
+example mount path. The unit requires the configured mount before it runs.
+Verify the mount starts automatically after a reboot. Install the two backup scripts as
 `/usr/local/libexec/shop-catalog-backup` and
 `/usr/local/libexec/shop-backup-failed`, then install the matching three
 systemd unit files from the same directory.

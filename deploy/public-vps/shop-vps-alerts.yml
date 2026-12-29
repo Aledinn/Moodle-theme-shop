@@ -8,11 +8,11 @@ groups:
         annotations:
           summary: Public shop HTTPS check is failing
       - alert: ShopVPSDiskPressure
-        expr: node_filesystem_avail_bytes{job="shop-node",mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{job="shop-node",mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+        expr: node_filesystem_avail_bytes{job="shop-node",mountpoint=~"/|/var/lib/rancher/k3s",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{job="shop-node",mountpoint=~"/|/var/lib/rancher/k3s",fstype!~"tmpfs|overlay"} < 0.15
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: Shop root filesystem has less than fifteen percent free
+          summary: Shop system or K3s filesystem has less than fifteen percent free
       - alert: ShopVPSMemoryPressure
         expr: node_memory_MemAvailable_bytes{job="shop-node"} / node_memory_MemTotal_bytes{job="shop-node"} < 0.10
         for: 10m

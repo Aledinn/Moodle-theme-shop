@@ -33,8 +33,13 @@ the operator network, public TCP 80/443, established replies, and the
 pod/service traffic required by K3s. Do not expose node API, kubelet,
 CockroachDB, monitoring or SSH publicly. Apply the same boundary to IPv6 if
 enabled and confirm there is no directly reachable node port. Install
-`sshd-shop.conf` as a site drop-in, run `sshd -t`, and verify a second
-key-authenticated session before closing the original. Key-based access and
+`sshd-shop.conf` as a site drop-in. Run `sshd -t` and reload
+`ssh.service` with `systemctl reload ssh.service`. Check the effective
+`sshd -T` settings for the intended operator and source network, including
+`AuthenticationMethods`, `PasswordAuthentication`, and
+`KbdInteractiveAuthentication`. Keep the original session open until a
+second key-authenticated session succeeds and password and keyboard-interactive
+authentication are rejected. Key-based access and
 private local administration are required for initial provisioning. Follow
 the K3s firewall guidance for the selected pod and service CIDRs.
 [K3s networking and firewall requirements](https://docs.k3s.io/installation/requirements#networking)

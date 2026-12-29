@@ -79,6 +79,9 @@ try {
     await sortFilter.focus();
     await appearance.keyboard.press("Enter");
     const nameFilter = appearance.getByLabel("FILTER BY NAME");
+    const filterPlaceholders = () => appearance.getByRole("searchbox").evaluateAll((fields) =>
+      fields.map((field) => getComputedStyle(field, "::placeholder").color));
+    assert.deepEqual(await filterPlaceholders(), ["rgb(192, 186, 178)", "rgb(192, 186, 178)"]);
     await nameFilter.fill("Aurora");
     await appearance.getByLabel("SORT BY").selectOption("name-desc");
     await nameFilter.press("Escape");
@@ -93,6 +96,7 @@ try {
 
     await appearancePicker.selectOption("light");
     assert.equal(await themeBackground(), "rgb(248, 242, 232)");
+    assert.deepEqual(await filterPlaceholders(), ["rgb(77, 75, 74)", "rgb(77, 75, 74)"]);
     assert.equal(await strapline.evaluate((p) => getComputedStyle(p).backgroundColor), await themeBackground());
     await appearance.reload();
     assert.equal(await appearancePicker.inputValue(), "light");

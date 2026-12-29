@@ -20,6 +20,11 @@ select,
 textarea {
   font: inherit;
 }
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 a {
   color: inherit;
   text-decoration: none;

@@ -68,6 +68,8 @@ try {
     const sortFilter = appearance.getByRole("button", { name: "Sort and filter" });
     const themeBackground = () => appearance.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
     assert.equal(await themeBackground(), "rgb(25, 27, 32)");
+    const heroTitle = appearance.locator(".hero__copy h1");
+    assert.equal(await heroTitle.evaluate((title) => getComputedStyle(title).backgroundColor), await themeBackground());
     const strapline = appearance.locator(".hero__copy p");
     assert.equal(await strapline.evaluate((p) => getComputedStyle(p).backgroundColor), await themeBackground());
     if (width > 780) {

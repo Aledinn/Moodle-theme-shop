@@ -40,8 +40,15 @@ the K3s firewall guidance for the selected pod and service CIDRs.
 [K3s networking and firewall requirements](https://docs.k3s.io/installation/requirements#networking)
 
 Place [k3s-config.yaml](../deploy/public-vps/k3s-config.yaml) at
-`/etc/rancher/k3s/config.yaml`. Download and verify the chosen official K3s
-release, then use the version-pinned K3s systemd installation procedure.
+`/etc/rancher/k3s/config.yaml`. From the
+[pinned K3s release](https://github.com/k3s-io/k3s/releases/tag/v1.36.2%2Bk3s1),
+download the amd64 `k3s` binary and `sha256sum-amd64.txt` into a private
+directory. Verify the binary with
+`sha256sum --check --ignore-missing sha256sum-amd64.txt`. Install the verified
+binary as `/usr/local/bin/k3s` with mode 0755. Download and review the official
+installer from `https://get.k3s.io`, then run the saved installer as root
+with `INSTALL_K3S_SKIP_DOWNLOAD=true` and `INSTALL_K3S_EXEC=server`. Verify
+the node becomes Ready with `k3s kubectl get nodes`.
 Leave the K3s data directory and local-path provisioner on persistent SSD
 storage at `/var/lib/rancher/k3s`. Keep the admin kubeconfig root-readable only.
 Caddy retains ACME state at `/var/lib/caddy`. Keep credentials and operator
@@ -198,8 +205,24 @@ replace `SHOP_DOMAIN` with the approved hostname, and install the
 [VPS alerts](../deploy/public-vps/shop-vps-alerts.yml) alongside it.
 The public probe and API telemetry detect availability in this single-replica
 profile without a Kubernetes state-metrics dependency.
-Set Prometheus retention to 7 days and 1 GiB, and bound journald logs to
-256 MiB. Configure node exporter to read `/var/lib/prometheus/node-exporter`.
+After the host and provider firewalls are in force, install the Ubuntu 24.04
+packages `prometheus`, `prometheus-alertmanager`, `prometheus-node-exporter`,
+and `prometheus-blackbox-exporter`. Stop their units while installing the
+private configuration. Place the rendered Prometheus config, its two rule
+files, the Alertmanager config and the blackbox config under
+`/etc/prometheus`. Set `ARGS` in the matching `/etc/default` files:
+
+| File | ARGS |
+| --- | --- |
+| `prometheus` | `--config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/var/lib/prometheus/metrics2 --storage.tsdb.retention.time=7d --storage.tsdb.retention.size=1GB --web.listen-address=127.0.0.1:9090` |
+| `prometheus-alertmanager` | `--config.file=/etc/prometheus/alertmanager.yml --storage.path=/var/lib/prometheus/alertmanager --web.listen-address=127.0.0.1:9093 --cluster.listen-address=` |
+| `prometheus-node-exporter` | `--web.listen-address=127.0.0.1:9100 --collector.textfile.directory=/var/lib/prometheus/node-exporter` |
+| `prometheus-blackbox-exporter` | `--config.file=/etc/prometheus/blackbox.yml --web.listen-address=127.0.0.1:9115` |
+
+Keep the package service accounts and ensure their storage is writable and
+configuration readable. Confirm the unit options using `systemctl cat` and
+validate the configs with `promtool check config` and `amtool check-config`.
+Set `SystemMaxUse=256M` in a `[Journal]` drop-in.
 Create the system user and group `shop-monitor`. Install
 [shop-metrics-forward.service](../deploy/public-vps/shop-metrics-forward.service)
 in `/etc/systemd/system`. Set `SHOP_MONITOR_KUBECONFIG` to the metrics identity
@@ -213,6 +236,9 @@ Verify `curl --fail http://127.0.0.1:39090/metrics` and the Prometheus
 Keep the operator webhook in `/etc/moodle-shop/alerts-webhook-url`,
 readable only by Alertmanager, and load the supplied
 [Alertmanager configuration](../deploy/public-vps/alertmanager.yml).
+Enable and start the four monitor units with `systemctl enable --now`.
+Verify ports 9090, 9093, 9100, 9115 and 39090 are bound only to loopback
+using `ss -lntup`. Alertmanager clustering is disabled on this single host.
 Access metrics through an authenticated SSH tunnel only. Configure a second
 reachability probe outside the VPS's failure domain with the same operator
 destination to catch total host loss.
@@ -224,6 +250,10 @@ then for the approved release. Record evidence and timestamps for each item.
    Verify the configured issuer and certificate renewal with an ACME staging
    rehearsal. Check public catalog, details, download and extension import
    with the supported deployed shop origin and a synthetic Moodle host.
+   Build the extension with `VITE_SHOP_URL=https://$SHOP_DOMAIN/` using the
+   [repository build instructions](../README.md). Load the build in Chromium,
+   verify that the popup opens the public shop, then import the downloaded
+   JSON from the captured Moodle tab. Check application, reload and scope.
 2. Confirm account APIs, SQL, admin and metrics are unreachable externally.
    Verify SSH is key-only and restricted to the management path.
 3. Restart the host and verify the database still serves the known fixture,

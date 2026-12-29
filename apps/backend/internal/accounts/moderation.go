@@ -62,13 +62,8 @@ func (s *Service) submitTheme(edit bool) action {
 		}
 		var id string
 		_, err = s.mutate(r, false, func(ctx context.Context, tx *sql.Tx, u user, _ session) error {
-			var agreed bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shop_agreements
-				WHERE account_id=$1 AND version=$2)`, u.id, agreementVersion).Scan(&agreed); err != nil {
+			if err := requireCurrentAgreement(ctx, tx, u.id); err != nil {
 				return err
-			}
-			if !agreed {
-				return failure{403, "Accept the current shop agreements first."}
 			}
 			if edit {
 				key, err := moderationID(r.PathValue("id"))

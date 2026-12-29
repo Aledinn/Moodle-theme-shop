@@ -1,3 +1,4 @@
+import { CommentModeration } from "./Comments";
 import { SavedThemes } from "./Engagement";
 import { Moderation, NetworkRestrictions, Submissions } from "./Moderation";
 import { accountRequest } from "./account-request";
@@ -253,7 +254,10 @@ export function Account() {
           <SavedThemes />
           {state?.submissions && <Submissions canSubmit={profile.agreementCurrent} />}
           {state?.submissions && (profile.role === "admin" || profile.role === "moderator") &&
-            <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />}
+            <>
+              <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />
+              {state.abuseControls && <CommentModeration />}
+            </>}
           {state?.abuseControls && (profile.role === "admin" || profile.role === "moderator") &&
             <NetworkRestrictions verify={() => ceremony("verify")} />}
           <button type="button" disabled={busy} onClick={() => void perform(
@@ -346,6 +350,7 @@ export function Account() {
           <section aria-labelledby="account-delete">
             <h2 id="account-delete">Delete account</h2>
             <p>Deletion removes your nickname, passkeys, recovery credentials and sessions from the active shop. Curated themes and their author text stay in the catalog and its backups. Deleted database rows may remain in database history until garbage collection.</p>
+            <p>Published comments remain visible under “Deleted account” until individually removed or their theme is removed. Staff can retain copies of reported revisions and moderation decisions after account deletion.</p>
             <label>
               <input type="checkbox" checked={confirmDelete} disabled={busy}
                 onChange={(event) => setConfirmDelete(event.currentTarget.checked)} />

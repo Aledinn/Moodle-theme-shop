@@ -63,6 +63,9 @@ func (s *Service) Handler(catalog http.Handler) http.Handler {
 	}
 	if s.web != nil && !s.production {
 		s.moderationRoutes(mux)
+		if s.abuse != nil {
+			s.commentRoutes(mux)
+		}
 	}
 	if s.web != nil && s.abuse != nil {
 		s.route(mux, "PUT", "/moderation/network-restrictions", s.restrictNetwork)

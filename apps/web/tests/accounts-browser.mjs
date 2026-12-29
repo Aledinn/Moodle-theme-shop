@@ -86,6 +86,8 @@ try {
   const alice = await browser.newPage({ viewport: { width: 320, height: 800 } });
   alice.setDefaultTimeout(10_000);
   const aliceDevice = await client(alice);
+  const agreement = (await state(alice)).agreement;
+  assert.equal(agreement, "2026-12-27-draft2");
   const bob = await browser.newPage();
   const bobDevice = await client(bob);
 
@@ -112,13 +114,13 @@ try {
   assert.equal(sessionCookie.path, "/");
 
   await request(bob, "register/begin", 400, { data: { nickname: "Missing" } });
-  await request(bob, "register/begin", 400, { data: { nickname: "Declined", accepted: false, agreement: "2026-12-21-draft1" } });
-  await request(bob, "register/begin", 400, { data: { nickname: "Stale", accepted: true, agreement: "old" } });
-  assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2026-12-21-draft1/);
-  await request(bob, "register/begin", 409, { data: { nickname: "browserALICE", accepted: true, agreement: "2026-12-21-draft1" } });
-  await request(bob, "register/begin", 400, { data: { nickname: "bad name", accepted: true, agreement: "2026-12-21-draft1" } });
+  await request(bob, "register/begin", 400, { data: { nickname: "Declined", accepted: false, agreement } });
+  await request(bob, "register/begin", 400, { data: { nickname: "Stale", accepted: true, agreement: "2026-12-21-draft1" } });
+  assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2026-12-27-draft2/);
+  await request(bob, "register/begin", 409, { data: { nickname: "browserALICE", accepted: true, agreement } });
+  await request(bob, "register/begin", 400, { data: { nickname: "bad name", accepted: true, agreement } });
   await request(bob, "register/begin", 403, {
-    data: { nickname: "BrowserBob", accepted: true, agreement: "2026-12-21-draft1" }, headers: { Origin: "http://localhost:9099" },
+    data: { nickname: "BrowserBob", accepted: true, agreement }, headers: { Origin: "http://localhost:9099" },
   });
 
   // Two valid enrollments for the same nickname can race. Only one commits.
@@ -126,8 +128,8 @@ try {
   const rival = await browser.newPage();
   await client(rival);
   await rival.goto(`${origin}/account`);
-  const bobOptions = await request(bob, "register/begin", 200, { data: { nickname: "BrowserBob", accepted: true, agreement: "2026-12-21-draft1" } });
-  const rivalOptions = await request(rival, "register/begin", 200, { data: { nickname: "browserbob", accepted: true, agreement: "2026-12-21-draft1" } });
+  const bobOptions = await request(bob, "register/begin", 200, { data: { nickname: "BrowserBob", accepted: true, agreement } });
+  const rivalOptions = await request(rival, "register/begin", 200, { data: { nickname: "browserbob", accepted: true, agreement } });
   const bobRegistration = await credential(bob, bobOptions, true);
   const rivalRegistration = await credential(rival, rivalOptions, true);
   await request(bob, "register/finish", 204, { data: bobRegistration });
@@ -241,7 +243,7 @@ try {
   await request(alice, "login/finish", 401, { data: foreignAssertion });
   await alice.goto(`${origin}/account`);
 
-  const wrongRP = await request(alice, "register/begin", 200, { data: { nickname: "WrongRPAccount", accepted: true, agreement: "2026-12-21-draft1" } });
+  const wrongRP = await request(alice, "register/begin", 200, { data: { nickname: "WrongRPAccount", accepted: true, agreement } });
   const otherOrigin = "http://wrong-rp.localhost";
   await alice.route(`${otherOrigin}/account`, (route) => route.fulfill({ contentType: "text/html", body: "<title>Alternate loopback RP</title>" }));
   await alice.goto(`${otherOrigin}/account`);
@@ -287,7 +289,7 @@ try {
   }
   assert.match(sql(`SELECT count(*) FROM shop_accounts WHERE id='${aliceId}'`), /\b0$/);
   assert.equal((await state(otherSession)).profile, null);
-  await request(alice, "register/begin", 200, { data: { nickname: "BrowserAlice2", accepted: true, agreement: "2026-12-21-draft1" } });
+  await request(alice, "register/begin", 200, { data: { nickname: "BrowserAlice2", accepted: true, agreement } });
 
   await checkRecovery(browser);
   assert.equal((await alice.request.get(`${origin}/api/themes`)).status(), 200);
@@ -317,7 +319,7 @@ try {
 
   await staffPage.reload();
   const review = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Approve", exact: true }) });
-  await staffPage.getByRole("button", { name: "Confirm passkey" }).click();
+  await staffPage.getByRole("button", { name: "Confirm passkey", exact: true }).click();
   await staffPage.getByText("Saved.", { exact: true }).waitFor();
   await review.getByLabel("Reason").fill("Browser moderation check");
   await review.getByRole("button", { name: "Approve", exact: true }).click();
@@ -340,6 +342,22 @@ try {
   await submitter.goto(`${origin}/account`);
   const saved = submitter.locator("section").filter({ has: submitter.getByRole("heading", { name: "Saved themes" }) });
   await saved.getByRole("link").click();
+  await submitter.getByRole("textbox", { name: "Comment", exact: true }).fill("<b>plain text</b>");
+  await submitter.getByRole("button", { name: "Post comment" }).click();
+  await submitter.getByText("Awaiting review", { exact: false }).waitFor();
+  await staffPage.reload();
+  const commentReview = staffPage.locator("form").filter({ has: staffPage.getByRole("button", { name: "Approve comment" }) });
+  await commentReview.getByLabel("Reason").fill("Reviewed plain text");
+  const [approval] = await Promise.all([
+    staffPage.waitForResponse((response) =>
+      new URL(response.url()).pathname.startsWith("/api/account/moderation/comments/") &&
+      response.request().method() === "POST"),
+    commentReview.getByRole("button", { name: "Approve comment" }).click(),
+  ]);
+  assert.equal(approval.status(), 204);
+  await visitor.reload();
+  await visitor.getByText("<b>plain text</b>", { exact: true }).waitFor();
+  assert.equal(await visitor.locator(".comment-body b").count(), 0);
   await submitter.getByRole("button", { name: "Report this theme" }).click();
   await submitter.getByLabel("Reason").fill("Browser theme report");
   await submitter.getByRole("button", { name: "Send report" }).click();

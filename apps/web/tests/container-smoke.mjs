@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers/promises";
@@ -10,12 +10,33 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const project = `moodle-shop-check-${randomUUID().slice(0, 8)}`;
 const args = ["compose", "-f", "compose.local.yml", "-p", project];
 let accountOrigin = "";
+const testAbuseKey = randomBytes(32).toString("base64");
 function compose(command, { input, capture = false } = {}) {
   return execFileSync("docker", [...args, ...command], {
     cwd: root,
     env: {
       ...process.env, WEB_PORT: "0", SHOP_PUBLIC_ORIGIN: accountOrigin,
       SHOP_LOCAL_REGISTRATION: String(!!accountOrigin),
+      SHOP_ABUSE_KEY: accountOrigin ? testAbuseKey : "",
+      SHOP_LIMIT_MAIL_IP: "200",
+      SHOP_LIMIT_PROOF_IP: "200",
+      SHOP_LIMIT_AUTH_IP: "200",
+      SHOP_LIMIT_AUTH_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_AUTH_ACCOUNT: "60",
+      SHOP_LIMIT_REGISTER_IP: "100",
+      // The setup exercises many unrelated account settings before comments.
+      // Keep dedicated limiter assertions in the focused integration tests.
+      SHOP_LIMIT_MAIL_ACCOUNT: "60",
+      SHOP_LIMIT_MAIL_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_PROOF_ACCOUNT: "60",
+      SHOP_LIMIT_PROOF_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_LOGIN_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_COMMUNITY_IP: "200",
+      SHOP_LIMIT_COMMUNITY_ACCOUNT: "60",
+      SHOP_LIMIT_COMMUNITY_NEW_ACCOUNT: "60",
+      SHOP_LIMIT_WRITE_IP: "200",
+      SHOP_LIMIT_WRITE_ACCOUNT: "60",
+      SHOP_LIMIT_WRITE_NEW_ACCOUNT: "60",
       SHOP_RECOVERY_SMTP_ADDR: accountOrigin ? "mailpit:1025" : "",
       SHOP_RECOVERY_SMTP_FROM: accountOrigin ? "shop@example.test" : "",
     },

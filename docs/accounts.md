@@ -21,6 +21,11 @@ docker compose -f compose.local.yml -p shop-accounts-dev up --build --wait
 Use the same origin throughout a passkey's lifetime. Leaving the origin unset
 disables account flows. The production profile accepts only an explicit HTTPS
 origin and rejects the local registration switch. Registration requires current terms and content-rule acceptance on the server. Draft policy text and version are in `apps/web/src/Legal.tsx`; synchronize the version with `apps/backend/internal/accounts/agreements.go`. Archive previous wording, approve operator details and licence, and update the version for material changes.
+The [previous draft wording](https://github.com/Aledinn/Moodle-theme-shop/blob/920804dabfa77e8ab0e2380093d81c119e00ee9a/apps/web/src/Legal.tsx)
+records the `2026-12-21-draft1` terms and rules. Draft
+`2026-12-27-draft2` adds comment and report moderation and retention disclosures.
+Existing accounts must accept the current draft before posting or editing comments.
+
 Public activation also needs the abuse protections in
 [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42).
 
@@ -213,3 +218,18 @@ moderator unpublication) removes its likes and saves. Publishing a reviewed
 replacement under the same catalog ID keeps them. Deleting an account
 removes its likes and saves. These records are outside portable JSON and the
 catalog-only backup.
+
+## Comments
+
+Local comments require active [abuse controls](abuse-controls.md). Comments are plain text. Comments posted in an account's first 24 hours await
+moderation. Authors can see their own pending comments. Editing does not bypass
+a pending review. Editing a currently reported comment submits the edit for
+review and takes it out of the public list. Removing a comment clears its public text. Moderators may
+remove reported comments after confirming their identity with a passkey. A
+report records the revision that was reported, and a report about an older
+revision cannot remove a newer one. Moderation decisions record a reason.
+
+Account deletion removes comment attribution and displays surviving public
+comments as “Deleted account.” Pending comments remain private to moderation.
+Removing the catalog entry removes its comments and reports. The production
+community routes stay disabled until publication and abuse policy are enabled.

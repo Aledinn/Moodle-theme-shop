@@ -200,8 +200,12 @@ mount in `/etc/fstab` or a systemd mount unit. Create OS user and group
 textfile directory. Install the
 [site drop-in template](../deploy/public-vps/shop-catalog-backup-site.conf.example)
 as `/etc/systemd/system/shop-catalog-backup.service.d/site.conf` and replace its
-example mount path. The unit requires the configured mount before it runs.
-Verify the mount starts automatically after a reboot. Install the two backup scripts as
+example mount path and unit name. Derive the unit name with
+`systemd-escape --path --suffix=mount "$SHOP_BACKUP_MOUNT"`. The service
+waits for the mount attempt to finish. If it failed, the script's mount check
+fails inside the backup service and invokes its failure-reporting unit.
+Verify both reboot mounting and failure reporting during the rehearsal.
+Install the two backup scripts as
 `/usr/local/libexec/shop-catalog-backup` and
 `/usr/local/libexec/shop-backup-failed`, then install the matching three
 systemd unit files from the same directory.

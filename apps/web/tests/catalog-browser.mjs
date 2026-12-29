@@ -70,6 +70,10 @@ try {
     assert.equal(await themeBackground(), "rgb(25, 27, 32)");
     const strapline = appearance.locator(".hero__copy p");
     assert.equal(await strapline.evaluate((p) => getComputedStyle(p).backgroundColor), await themeBackground());
+    if (width > 780) {
+      const keywords = appearance.locator(".hero__keywords");
+      assert.equal(await keywords.evaluate((item) => getComputedStyle(item).backgroundColor), "rgb(0, 56, 184)");
+    }
     assert.equal(await sortFilter.getAttribute("aria-expanded"), "false");
     assert.equal(await appearance.getByRole("searchbox").count(), 0);
     await sortFilter.focus();

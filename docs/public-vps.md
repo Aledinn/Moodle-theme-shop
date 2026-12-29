@@ -114,14 +114,23 @@ or public checks fail, reapply the previous checkout and digest pair in the
 same way, then repeat the rollout and public checks. A schema-incompatible
 rollback requires the isolated restoration procedure below.
 
-Caddy terminates public TLS and automatically issues, renews and redirects
-HTTP to HTTPS. Configure its systemd environment with `SHOP_DOMAIN` and
+Caddy terminates public TLS, renews certificates, and redirects HTTP to HTTPS.
+Install `caddy` from the vendor's signed stable APT repository using the
+[official Ubuntu installation steps](https://caddyserver.com/docs/install#debian-ubuntu-raspbian).
+Before installing, confirm `apt-cache policy caddy` selects the vendor
+repository and a supported 2.x candidate at or above 2.10. Verify the
+installed version with `caddy version`. The package starts a default service,
+so keep edge traffic blocked during installation and stop that service
+until the shop configuration is ready.
+Configure its systemd environment with `SHOP_DOMAIN` and
 `SHOP_ACME_EMAIL`, then install [Caddyfile](../deploy/public-vps/Caddyfile)
 as the service configuration. Validate it as the Caddy service user. The
 private ClusterIP `10.43.0.80:443` is reserved for the website, and Caddy
 verifies the upstream hostname and production CA. Use the ACME staging
 endpoint for a DNS rehearsal, then switch to the default trusted issuer for
-production. After authorization, point the domain to the host and verify
+production. After authorization, point the domain to the host, open ports
+80 and 443, and enable and start `caddy` with `systemctl enable --now caddy`.
+Verify
 both public ports from outside the management network. Publish AAAA only
 if IPv6 is actually routed and its firewall has been verified.
 [Caddy automatic issuance and renewal](https://caddyserver.com/docs/automatic-https)
@@ -230,13 +239,16 @@ kubeconfig and `SHOP_MONITOR_CONTEXT` to its context name in
 `/etc/moodle-shop/monitor.env`. Keep the privately readable kubeconfig, key
 and CA outside home directories so the unit can access them under its service
 account. Reload the systemd units and enable and start `shop-metrics-forward`.
-Verify `curl --fail http://127.0.0.1:39090/metrics` and the Prometheus
-`up{job="api"}` signal before testing notifications. Both services use
+Verify the forward with `curl --fail http://127.0.0.1:39090/metrics`.
+Both services use
 `/usr/local/bin/k3s` from the pinned installation.
 Keep the operator webhook in `/etc/moodle-shop/alerts-webhook-url`,
 readable only by Alertmanager, and load the supplied
 [Alertmanager configuration](../deploy/public-vps/alertmanager.yml).
+Check the config and webhook file readability as the service user shown by
+`systemctl show -p User --value prometheus-alertmanager`.
 Enable and start the four monitor units with `systemctl enable --now`.
+Verify the Prometheus `up{job="api"}` signal before testing notifications.
 Verify ports 9090, 9093, 9100, 9115 and 39090 are bound only to loopback
 using `ss -lntup`. Alertmanager clustering is disabled on this single host.
 Access metrics through an authenticated SSH tunnel only. Configure a second

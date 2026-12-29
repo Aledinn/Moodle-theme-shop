@@ -67,16 +67,25 @@ SAN `shop-web.internal` from an operator-managed production CA and install it
 in `shop-web-tls`. Install that CA's trust bundle as
 `/etc/caddy/shop-web-ca.pem`. Keep both CA keys offline. Apply the production
 namespace and create its Secrets before rendering the public overlay. Leave
-`SHOP_PUBLIC_ORIGIN` unset for this initial release. The edge permits catalog
+`SHOP_PUBLIC_ORIGIN` unset for this initial release. When following the
+production guide, reuse its certificate, namespace, Secret, and SQL steps.
+Use the digest-based commands below for workloads and apply the SQL steps
+after the database starts. Skip the production guide's local image builds,
+its direct production-overlay apply, and its load-balancer setup.
+The edge permits catalog
 reads, assets, and policy pages only. Account routes, writes and design samples
 are excluded.
 
 ## Release, rollback and public routing
 
 Run the [manual release workflow](../.github/workflows/publish-public-shop.yml)
-on `main` only after release authorization. It publishes the API and read-only
-website images as one version and prints both digest references. Record the
-source SHA and both digest references together. For private GHCR packages,
+on `main` only after release authorization. It pushes both images under
+unique build tags, verifies that both digests resolve, and publishes a
+`shop-vMAJOR.MINOR.PATCH` GitHub release containing the single
+`shop-release.json` descriptor. The descriptor identifies the source commit
+and both immutable image references. Treat only a published descriptor as a
+deployable version. Retrying a failed publication must use a new version if
+the prior attempt already reserved the release name. For private GHCR packages,
 configure the server's root-owned mode-0600 `/etc/rancher/k3s/registries.yaml`
 with a dedicated packaging identity that can read the specific packages.
 

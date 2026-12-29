@@ -119,6 +119,26 @@ both public ports from outside the management network. Publish AAAA only
 if IPv6 is actually routed and its firewall has been verified.
 [Caddy automatic issuance and renewal](https://caddyserver.com/docs/automatic-https)
 
+## Service identities and private forwarding
+
+Apply [forward-rbac.yaml](../deploy/public-vps/forward-rbac.yaml) to the
+production namespace with the operator context. Issue two separate approved,
+time-bounded Kubernetes client certificates. Use the certificate common names
+`shop-backup-forward` and `shop-metrics-forward`, with no privileged group
+membership. Use an operator-approved Kubernetes signing request with signer
+`kubernetes.io/kube-apiserver-client` and usage `client auth`. Build separate
+single-context kubeconfigs that use the local K3s API and its trusted server
+CA, and the respective client certificate and key. Keep them out of source
+control. Do not copy the admin kubeconfig to the services. Schedule renewal
+before expiry and verify each service after credential rotation.
+
+The backup identity can forward to the database pod. The metrics role
+locates the backend deployment's current pod. Kubernetes grants port forward
+at the pod level, so protect the metrics kubeconfig as a private namespace
+credential and keep it on this host. Neither identity needs Secret reads.
+In the rehearsal, verify both forwards and confirm that Secret reads and
+forwarding outside the namespace are denied when using either kubeconfig.
+
 ## Backup, restore and recovery
 
 Build the existing `catalog-recovery` command from the approved release with
@@ -180,7 +200,16 @@ The public probe and API telemetry detect availability in this single-replica
 profile without a Kubernetes state-metrics dependency.
 Set Prometheus retention to 7 days and 1 GiB, and bound journald logs to
 256 MiB. Configure node exporter to read `/var/lib/prometheus/node-exporter`.
-Use the included metrics forwarding unit and a private restricted kubeconfig.
+Create the system user and group `shop-monitor`. Install
+[shop-metrics-forward.service](../deploy/public-vps/shop-metrics-forward.service)
+in `/etc/systemd/system`. Set `SHOP_MONITOR_KUBECONFIG` to the metrics identity
+kubeconfig and `SHOP_MONITOR_CONTEXT` to its context name in
+`/etc/moodle-shop/monitor.env`. Keep the privately readable kubeconfig, key
+and CA outside home directories so the unit can access them under its service
+account. Reload the systemd units and enable and start `shop-metrics-forward`.
+Verify `curl --fail http://127.0.0.1:39090/metrics` and the Prometheus
+`up{job="api"}` signal before testing notifications. Both services use
+`/usr/local/bin/k3s` from the pinned installation.
 Keep the operator webhook in `/etc/moodle-shop/alerts-webhook-url`,
 readable only by Alertmanager, and load the supplied
 [Alertmanager configuration](../deploy/public-vps/alertmanager.yml).

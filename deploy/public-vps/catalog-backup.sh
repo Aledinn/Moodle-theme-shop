@@ -44,7 +44,7 @@ cleanup() {
 trap cleanup EXIT
 
 forward_log=$(mktemp)
-kubectl --kubeconfig "$SHOP_BACKUP_KUBECONFIG" --context "$SHOP_BACKUP_CONTEXT" \
+/usr/local/bin/k3s kubectl --kubeconfig "$SHOP_BACKUP_KUBECONFIG" --context "$SHOP_BACKUP_CONTEXT" \
   -n moodle-shop-production port-forward --address 127.0.0.1 pod/db-0 32658:26257 > "$forward_log" 2>&1 &
 forward_pid=$!
 forward_ready=false

@@ -1,0 +1,59 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shop-backup-forward
+  namespace: moodle-shop-production
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    resourceNames: ["db-0"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    resourceNames: ["db-0"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shop-backup-forward
+  namespace: moodle-shop-production
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: shop-backup-forward
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: shop-backup-forward
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shop-metrics-forward
+  namespace: moodle-shop-production
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["backend"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shop-metrics-forward
+  namespace: moodle-shop-production
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: shop-metrics-forward
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: shop-metrics-forward

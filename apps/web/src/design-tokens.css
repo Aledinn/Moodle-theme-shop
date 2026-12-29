@@ -1,20 +1,20 @@
-/* Approximate design tokens sampled from the supplied raster mockup. */
+/* Course Pages palette and typography. */
 :root {
-  --paper: light-dark(#f8f2e8, #191b20);
-  --paper-warm: light-dark(#f8f0e2, #22252c);
-  --ink: light-dark(#101014, #ede8de);
+  --paper: light-dark(#f9f7f1, #211f1a);
+  --paper-warm: light-dark(#f0ece2, #2b2821);
+  --ink: light-dark(#211f1a, #f9f4e9);
   --red: light-dark(#df231f, #aa2e36);
   --red-hover: light-dark(#be1e1a, #cd535d);
-  --blue: light-dark(#0639b5, #20469c);
-  --blue-hover: light-dark(#002b8f, #2755b8);
-  --rule: light-dark(#15151a, #a6a2a0);
-  --muted: light-dark(#4d4b4a, #c0bab2);
-  --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
-  --font-ui: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --blue: light-dark(#874021, #8f4728);
+  --blue-hover: light-dark(#70331b, #9d512d);
+  --rule: light-dark(#cec6b8, #5e5547);
+  --muted: light-dark(#5e574c, #d3c8b7);
+  --font-display: Georgia, "Times New Roman", serif;
+  --font-ui: system-ui, sans-serif;
   --font-body: system-ui, sans-serif;
-  --focus: light-dark(#0639b5, #aabfff);
-  --link: light-dark(#0639b5, #aabfff);
-  --on-ink: light-dark(#fff, #191b20);
+  --focus: light-dark(#874021, #ffb995);
+  --link: light-dark(#874021, #ffb995);
+  --on-ink: light-dark(#fff, #211f1a);
   --placeholder: light-dark(#eee7db, #272a32);
   --field-border: light-dark(#8d877f, #8a909a);
   --error: light-dark(#a61f1d, #ff9a9f);

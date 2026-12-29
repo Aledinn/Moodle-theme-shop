@@ -7,5 +7,5 @@
   }
   if (saved === "light" || saved === "dark") document.documentElement.dataset.appearance = saved;
   const dark = saved === "dark" || (saved !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.querySelector('meta[name="theme-color"]').content = dark ? "#191b20" : "#f8f2e8";
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#211f1a" : "#f9f7f1";
 })();

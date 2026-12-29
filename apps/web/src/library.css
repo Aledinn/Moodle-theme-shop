@@ -1,0 +1,123 @@
+/* Course Pages catalog */
+.library-header,
+.library-sample-note,
+.catalog-shell {
+  width: min(1040px, calc(100% - 48px));
+  margin-inline: auto;
+}
+
+.library-header__edition,
+.library-header__utilities,
+.library-header__nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.library-header__edition {
+  justify-content: space-between;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.library-header h1 {
+  margin: 0;
+  padding: 0.22em 0 0.26em;
+  font: normal clamp(2.6rem, 8vw, 6rem)/0.95 var(--font-display);
+  letter-spacing: -0.07em;
+  text-align: center;
+}
+
+.library-header__nav {
+  justify-content: center;
+  border-block: 1px solid var(--ink);
+  padding: 0.55rem 0;
+}
+
+.library-header a:hover,
+.library-header button:hover,
+.library-header button[aria-pressed="true"] {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.library-header__nav button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.library-sample-note {
+  margin-block: 0.65rem 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.catalog-shell {
+  grid-template-columns: minmax(0, 225px) minmax(0, 1fr);
+  column-gap: 22px;
+  padding-block: 1rem 2rem;
+}
+
+.catalog-shell .filter-toolbar { padding-inline: 0; }
+.catalog-shell .sidebar {
+  align-self: start;
+  margin-top: 1rem;
+  padding: 0.9rem;
+  border: 1px solid var(--rule);
+  background: var(--paper-warm);
+}
+.catalog-shell .catalog { min-width: 0; padding: 0; }
+.catalog-shell .catalog__tools { padding-inline: 0; }
+.catalog-shell .catalog__tools h2 { font: normal 1.65rem/1.1 var(--font-display); }
+.catalog-shell .theme-grid { padding: 0; }
+
+.catalog-shell .theme-card {
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  min-height: 0;
+}
+
+.catalog-shell .theme-card h3 {
+  font: normal 1.2rem/1.2 var(--font-display);
+  text-transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.catalog-shell .theme-card__description {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.catalog-shell .theme-card__meta { color: var(--muted); }
+.catalog-shell .theme-card__preview { background: var(--placeholder); border-color: var(--rule); }
+
+.catalog-shell .theme-grid.is-list .theme-card {
+  grid-template-columns: minmax(90px, 130px) minmax(0, 1fr) minmax(0, auto);
+  column-gap: 12px;
+  padding: 9px 6px;
+}
+
+.catalog-shell .theme-grid.is-list .theme-card__preview { height: 66px; }
+.catalog-shell .theme-grid.is-list .theme-card__footer { min-width: 0; }
+
+@media (max-width: 780px) {
+  .library-header, .library-sample-note, .catalog-shell { width: calc(100% - 36px); }
+  .catalog-shell { grid-template-columns: minmax(0, 1fr); }
+  .catalog-shell .theme-grid.is-list .theme-card {
+    grid-template-columns: minmax(66px, 94px) minmax(0, 1fr);
+  }
+  .catalog-shell .theme-grid.is-list .theme-card__footer {
+    grid-column: 2;
+    grid-row: auto;
+    align-items: start;
+  }
+}
+ .catalog-shell .sidebar { min-height: 0; }

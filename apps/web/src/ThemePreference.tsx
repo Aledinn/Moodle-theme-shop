@@ -17,7 +17,7 @@ function applyMode(mode: ThemeMode) {
   if (mode === "system") delete root.dataset.appearance;
   else root.dataset.appearance = mode;
   const dark = mode === "dark" || (mode === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#191b20" : "#f8f2e8");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#211f1a" : "#f9f7f1");
 }
 
 export function ThemePreference() {

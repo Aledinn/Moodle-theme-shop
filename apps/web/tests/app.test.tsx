@@ -34,7 +34,7 @@ afterEach(() => {
 it("shows the theme grid page and an empty state", async () => {
   render(<App />);
   expect(
-    screen.getByRole("heading", { level: 1, name: "THE MOODLE THEME ARCHIVE" }),
+    screen.getByRole("heading", { level: 1, name: "Course Pages" }),
   ).toBeTruthy();
   expect(
     screen.getByRole("link", { name: "Skip to themes" }).getAttribute("href"),
@@ -156,7 +156,7 @@ it("requests bounded pages using the server cursor and supports going back", asy
 it("shows supplied design samples separately from the API and filters them", async () => {
   window.history.replaceState(null, "", "/?preview=design");
   render(<App />);
-  expect(screen.getByText("DESIGN PREVIEW")).toBeTruthy();
+  expect(screen.getByText(/^Design preview/)).toBeTruthy();
   expect(screen.getAllByRole("article")).toHaveLength(12);
   expect(fetch).not.toHaveBeenCalled();
   const filters = screen.getByRole("button", { name: "Sort and filter" });

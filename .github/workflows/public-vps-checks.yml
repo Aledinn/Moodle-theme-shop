@@ -37,6 +37,8 @@ jobs:
           grep -F "image: $api" "$RUNNER_TEMP/shop-release.yaml"
           grep -F "image: $web" "$RUNNER_TEMP/shop-release.yaml"
           grep -F 'clusterIP: 10.43.0.80' "$RUNNER_TEMP/shop-release.yaml"
+          grep -F 'image: cockroachdb/cockroach@sha256:a0809a5e77166cebaa92cb974114a6740c49e1f57ee14f323c0c9801847bb84e' "$RUNNER_TEMP/shop-release.yaml"
+          if grep -E '^ *image: ' "$RUNNER_TEMP/shop-release.yaml" | grep -qvE '@sha256:[a-f0-9]{64}$'; then exit 1; fi
           if grep -Eq '^  type: (LoadBalancer|NodePort)$' "$RUNNER_TEMP/shop-release.yaml"; then exit 1; fi
           if bash deploy/public-vps/release.sh render synthetic registry.example.test/shop/api:latest "$web"; then exit 1; fi
       - name: Validate edge and test alert rules

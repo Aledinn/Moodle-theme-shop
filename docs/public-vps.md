@@ -107,12 +107,21 @@ with the production TLS connection and the target cluster UUID. For rehearsal,
 create that artifact in a separate disposable source with the repository's
 synthetic theme fixture. Before opening the edge, verify an expected theme ID,
 details, and the portable bytes via a private forward. Record the approved
-artifact and theme IDs. For upgrades, take and verify an off-host backup first. Apply only migrations shown to be backward-compatible
-with the preceding release if using image rollback. After a successful rollout
-and verification, mark the digest pair as last known good. If either deployment
-or public checks fail, reapply the previous checkout and digest pair in the
-same way, then repeat the rollout and public checks. A schema-incompatible
-rollback requires the isolated restoration procedure below.
+artifact and theme IDs. For upgrades, take and verify an off-host backup first.
+Apply only migrations shown to be backward-compatible with the preceding release
+if using image rollback. After the first migration and for every upgrade or
+rollback, wait for both application deployments to complete their rollouts:
+
+```bash
+kubectl --context "$CTX" -n moodle-shop-production rollout status deployment/backend --timeout=180s
+kubectl --context "$CTX" -n moodle-shop-production rollout status deployment/web --timeout=180s
+```
+
+Treat either timeout as a failed release even when old replicas still serve
+traffic. Verify the public endpoint after both commands pass, then mark the
+digest pair as last known good. If rollout or endpoint verification fails,
+reapply the previous checkout and digest pair, then repeat both checks.
+A schema-incompatible rollback requires the isolated restoration procedure below.
 
 Caddy terminates public TLS, renews certificates, and redirects HTTP to HTTPS.
 Install `caddy` from the vendor's signed stable APT repository using the

@@ -1,20 +1,44 @@
 /* Approximate design tokens sampled from the supplied raster mockup. */
 :root {
-  --paper: #f8f2e8;
-  --paper-warm: #f8f0e2;
-  --ink: #101014;
-  --red: #df231f;
-  --red-hover: #be1e1a;
-  --blue: #0639b5;
-  --blue-hover: #002b8f;
-  --rule: #15151a;
-  --muted: #4d4b4a;
-  --font-display: "Anton", Impact, "Arial Narrow", sans-serif;
+  --paper: light-dark(#f8f2e8, #191b20);
+  --paper-warm: light-dark(#f8f0e2, #22252c);
+  --ink: light-dark(#101014, #ede8de);
+  --red: light-dark(#df231f, #aa2e36);
+  --red-hover: light-dark(#be1e1a, #cd535d);
+  --blue: light-dark(#0639b5, #20469c);
+  --blue-hover: light-dark(#002b8f, #2755b8);
+  --rule: light-dark(#15151a, #a6a2a0);
+  --muted: light-dark(#4d4b4a, #c0bab2);
+  --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
   --font-ui: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --font-body: system-ui, sans-serif;
+  --focus: light-dark(#0639b5, #aabfff);
+  --link: light-dark(#0639b5, #aabfff);
+  --on-ink: light-dark(#fff, #191b20);
+  --placeholder: light-dark(#eee7db, #272a32);
+  --field-border: light-dark(#8d877f, #8a909a);
+  --error: light-dark(#a61f1d, #ff9a9f);
+  --icon-filter: none;
+  color-scheme: light dark;
   --radius: 0px;
   --sidebar-width: 296px;
   --header-height: 76px;
   --hero-height: 216px;
   --rule-width: 1px;
   --heavy-rule-width: 2px;
+}
+
+:root[data-appearance="light"] {
+  color-scheme: light;
+}
+
+:root[data-appearance="dark"] {
+  color-scheme: dark;
+  --icon-filter: invert(1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance]) {
+    --icon-filter: invert(1);
+  }
 }

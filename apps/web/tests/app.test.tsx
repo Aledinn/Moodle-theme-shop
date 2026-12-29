@@ -159,6 +159,10 @@ it("shows supplied design samples separately from the API and filters them", asy
   expect(screen.getByText("DESIGN PREVIEW")).toBeTruthy();
   expect(screen.getAllByRole("article")).toHaveLength(12);
   expect(fetch).not.toHaveBeenCalled();
+  const filters = screen.getByRole("button", { name: "Sort and filter" });
+  expect(filters.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(filters);
   fireEvent.change(
     screen.getByRole("searchbox", {
       name: "Search themes, authors, or universities",
@@ -178,6 +182,7 @@ it("shows supplied design samples separately from the API and filters them", asy
 it("keeps university controls unambiguous and preserves filters when switching layouts", () => {
   window.history.replaceState(null, "", "/?preview=design");
   render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Sort and filter" }));
   fireEvent.click(
     screen.getByRole("checkbox", { name: "University of Melbourne" }),
   );

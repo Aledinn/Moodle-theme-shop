@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 
@@ -139,7 +139,7 @@ try {
   }
   await page.getByRole("button", { name: "Grid view" }).click();
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.locator(".source-note").click();
+  await page.getByText(/^Design preview.*illustrative/).waitFor();
   await page.screenshot({ path: ".cache/design-mobile.png", fullPage: true });
   await page.reload();
   assert.equal(await page.getByRole("article").count(), 12);

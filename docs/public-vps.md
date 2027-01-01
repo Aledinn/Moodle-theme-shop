@@ -1,7 +1,7 @@
 # One-VPS public catalog
 
-Use this profile for the curated read-only catalog on a dedicated Ubuntu 24.04
-LTS amd64 VPS with systemd. The initial sizing target is 4 vCPU, 8 GiB RAM and
+Use this profile for the curated read-only catalog on a dedicated Ubuntu Server
+26.04 LTS or 24.04 LTS amd64 VPS with systemd. The initial sizing target is 4 vCPU, 8 GiB RAM and
 80 GiB SSD. Budget approximately 2 GiB and 25 GiB for K3s and its images, 2 GiB
 and 25 GiB for CockroachDB and data, 1 GiB and 5 GiB for private monitoring, and
 the remainder for the website, edge, upgrades and operating-system headroom.
@@ -11,7 +11,8 @@ host package and runtime versions in the deployment log. Verify vendor support
 and apply security updates using the rehearsal checklist before changing pins.
 A single VPS has no host-level high availability.
 [K3s requirements](https://docs.k3s.io/installation/requirements) ·
-[Ubuntu 24.04 support](https://documentation.ubuntu.com/release-notes/24.04/) ·
+[Ubuntu 26.04 release notes](https://documentation.ubuntu.com/release-notes/26.04/) ·
+[Ubuntu 24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/) ·
 [Caddy HTTPS](https://caddyserver.com/docs/automatic-https)
 
 Estimate recurring hosting at USD 20–50/month, an independent backup
@@ -27,6 +28,13 @@ domain, ACME registration email, SSH operator network, off-host storage, alert
 webhook and approved release digests. Use a disposable owned server for the
 first rehearsal. Install updated packages from the OS repositories and use an
 individual privileged operator account.
+
+Before installing K3s, record the OS release (`cat /etc/os-release`),
+architecture and kernel (`uname -m`, `uname -r`), systemd version
+(`systemctl --version`), and cgroup filesystem (`stat -fc %T /sys/fs/cgroup`).
+Check that the host reports `x86_64` and `cgroup2fs`. Run the rehearsal checklist
+on the Ubuntu release and package versions selected for rollout. Record that
+result before deploying publicly.
 
 Configure both provider and host firewalls before K3s. Permit SSH only from
 the operator network, public TCP 80/443, established replies, and the
@@ -241,7 +249,7 @@ replace `SHOP_DOMAIN` with the approved hostname, and install the
 [VPS alerts](../deploy/public-vps/shop-vps-alerts.yml) alongside it.
 The public probe and API telemetry detect availability in this single-replica
 profile without a Kubernetes state-metrics dependency.
-After the host and provider firewalls are in force, install the Ubuntu 24.04
+After the host and provider firewalls are in force, install the Ubuntu
 packages `prometheus`, `prometheus-alertmanager`, `prometheus-node-exporter`,
 and `prometheus-blackbox-exporter`. Stop their units while installing the
 private configuration. Place the rendered Prometheus config, its two rule

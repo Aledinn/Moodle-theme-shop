@@ -67,15 +67,10 @@ try {
     const appearancePicker = appearance.getByLabel("Appearance");
     const sortFilter = appearance.getByRole("button", { name: "Sort and filter" });
     const themeBackground = () => appearance.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
-    assert.equal(await themeBackground(), "rgb(25, 27, 32)");
-    const heroTitle = appearance.locator(".hero__copy h1");
-    assert.equal(await heroTitle.evaluate((title) => getComputedStyle(title).backgroundColor), await themeBackground());
-    const strapline = appearance.locator(".hero__copy p");
-    assert.equal(await strapline.evaluate((p) => getComputedStyle(p).backgroundColor), await themeBackground());
-    if (width > 780) {
-      const keywords = appearance.locator(".hero__keywords");
-      assert.equal(await keywords.evaluate((item) => getComputedStyle(item).backgroundColor), "rgb(0, 56, 184)");
-    }
+    assert.equal(await themeBackground(), "rgb(33, 31, 26)");
+    await appearance.getByRole("heading", { level: 1, name: "Course Pages" }).waitFor();
+    assert.equal(await sortFilter.getAttribute("aria-expanded"), String(width > 780));
+    if (width > 780) await sortFilter.click();
     assert.equal(await sortFilter.getAttribute("aria-expanded"), "false");
     assert.equal(await appearance.getByRole("searchbox").count(), 0);
     await sortFilter.focus();
@@ -83,7 +78,7 @@ try {
     const nameFilter = appearance.getByLabel("FILTER BY NAME");
     const filterPlaceholders = () => appearance.getByRole("searchbox").evaluateAll((fields) =>
       fields.map((field) => getComputedStyle(field, "::placeholder").color));
-    assert.deepEqual(await filterPlaceholders(), ["rgb(192, 186, 178)", "rgb(192, 186, 178)"]);
+    assert.deepEqual(await filterPlaceholders(), ["rgb(211, 200, 183)", "rgb(211, 200, 183)"]);
     await nameFilter.fill("Aurora");
     await appearance.getByLabel("SORT BY").selectOption("name-desc");
     await nameFilter.press("Escape");
@@ -97,17 +92,16 @@ try {
     assert.ok(await appearance.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     await appearancePicker.selectOption("light");
-    assert.equal(await themeBackground(), "rgb(248, 242, 232)");
-    assert.deepEqual(await filterPlaceholders(), ["rgb(77, 75, 74)", "rgb(77, 75, 74)"]);
-    assert.equal(await strapline.evaluate((p) => getComputedStyle(p).backgroundColor), await themeBackground());
+    assert.equal(await themeBackground(), "rgb(249, 247, 241)");
+    assert.deepEqual(await filterPlaceholders(), ["rgb(94, 87, 76)", "rgb(94, 87, 76)"]);
     await appearance.reload();
     assert.equal(await appearancePicker.inputValue(), "light");
-    assert.equal(await themeBackground(), "rgb(248, 242, 232)");
-    assert.equal(await sortFilter.getAttribute("aria-expanded"), "false");
+    assert.equal(await themeBackground(), "rgb(249, 247, 241)");
+    assert.equal(await sortFilter.getAttribute("aria-expanded"), String(width > 780));
     await appearancePicker.selectOption("system");
-    assert.equal(await themeBackground(), "rgb(25, 27, 32)");
+    assert.equal(await themeBackground(), "rgb(33, 31, 26)");
     await appearance.emulateMedia({ colorScheme: "light" });
-    assert.equal(await themeBackground(), "rgb(248, 242, 232)");
+    assert.equal(await themeBackground(), "rgb(249, 247, 241)");
     await appearance.close();
   }
   assert.deepEqual(errors, []);

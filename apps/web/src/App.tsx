@@ -71,11 +71,11 @@ function InfoDialog({
 export function CatalogApp() {
   const sample =
     !publicCatalogOnly && new URLSearchParams(window.location.search).get("preview") === "design";
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(() => window.matchMedia?.("(min-width: 781px)").matches ?? false);
   const filterToggle = useRef<HTMLButtonElement>(null);
   const [filters, setFilters] = useState(() => defaultFilters(sample));
   const [expanded, setExpanded] = useState(false);
-  const [view, setView] = useState("grid");
+  const [view, setView] = useState("list");
   const [perPage, setPerPage] = useState(12);
   const [traversal, setTraversal] = useState(0);
   const [page, setPage] = useState(0);
@@ -193,106 +193,42 @@ export function CatalogApp() {
       <a className="skip-link" href="#main">
         Skip to themes
       </a>
-      <header className="masthead" id="top">
-        <a
-          className="brand"
-          href={sample ? "/?preview=design" : "/"}
-          aria-label="Moodle Theme Marketplace home"
-        >
-          {!publicCatalogOnly && <img className="brand__mark" src="/design/brand/logo-mark.svg" alt="" />}
-          <span className="brand__title">
-            MOODLE THEME
-            <br />
-            MARKETPLACE
-          </span>
-        </a>
-        <div className="masthead__descriptor">
-          BROWSER
-          <br />
-          EXTENSION
+      <header className="library-header" id="top">
+        <div className="library-header__edition">
+          <span>Moodle theme library</span>
+          <div className="library-header__utilities">
+            {!publicCatalogOnly && (
+              <>
+                <a href="/account">Account</a>
+                <a href={sample ? "/" : "/?preview=design"}>
+                  {sample ? "Live catalog" : "Design samples"}
+                </a>
+              </>
+            )}
+            <ThemePreference />
+          </div>
         </div>
-        <nav className="masthead__nav" aria-label="Main navigation">
-          <a
-            className={!filters.featured ? "nav-active" : ""}
-            href="#catalog"
-            onClick={() => updateFilters({ featured: false })}
-          >
-            THEMES
+        <h1>Course Pages</h1>
+        <nav className="library-header__nav" aria-label="Main navigation">
+          <a href="#catalog" onClick={() => updateFilters({ featured: false })}>
+            Themes
           </a>
           {sample && (
             <button
-              className={filters.featured ? "nav-active" : ""}
               onClick={() => updateFilters({ featured: !filters.featured })}
               aria-pressed={filters.featured}
             >
-              CURATED
+              Curated
             </button>
           )}
-          <button onClick={guide}>HOW IT WORKS</button>
-          <button onClick={guide}>GUIDES</button>
-          {!publicCatalogOnly && <a href="/account">Account</a>}
+          <button onClick={guide}>How it works</button>
         </nav>
-        {!publicCatalogOnly && <a className="saved-link" href={sample ? "/" : "/?preview=design"}>
-          <Icon name="star" />
-          {sample ? "LIVE CATALOG" : "DESIGN SAMPLES"}
-        </a>}
-        <button
-          className="masthead__external"
-          onClick={guide}
-          aria-label="About the browser extension"
-        >
-          <Icon name="external-link" />
-        </button>
-        <ThemePreference />
       </header>
-      <section className="hero" aria-labelledby="hero-title">
-        <div className="hero__copy">
-          <h1 id="hero-title">
-            THE MOODLE <br />
-            THEME ARCHIVE
-          </h1>
-          <p>
-            A COLLECTION OF THEMES FOR MOODLE.
-            <br />
-            BROWSE THEMES FOR YOUR BROWSER EXTENSION.
-          </p>
-        </div>
-        <div className="hero__visual" aria-hidden="true">
-          {!publicCatalogOnly && <img className="hero__building" src="/design/hero/university-collage-reference-crop.png" alt="" />}
-          <div className="hero__slash" />
-          <div className="hero__keywords">
-            UNIVERSITY
-            <br />
-            THEMES
-            <br />
-            COURSE DESIGNS
-            <br />
-            COMMUNITY
-            <br />
-            CREATIONS
-            <div className="hero__underline" />
-          </div>
-        </div>
-      </section>
-      <div className="source-note">
-        {sample ? (
-          <>
-            <strong>DESIGN PREVIEW</strong>
-            <span>
-              12 illustrative themes from the supplied design kit. Images,
-              authors, institutions and download counts are sample content.
-            </span>
-          </>
-        ) : (
-          <>
-            <strong>LIVE CATALOG</strong>
-            <span>
-              Filters apply to this page. Theme screenshots and download counts
-              are not yet supplied by the API.
-            </span>
-          </>
-        )}
-      </div>
+      {sample && (
+        <p className="library-sample-note">
+          Design preview · Theme images, authors, institutions, and download counts are illustrative.
+        </p>
+      )}
       <div className={`catalog-shell${filtersOpen ? " has-filters" : ""}`} id="catalog">
         <div className="filter-toolbar">
           <button ref={filterToggle} type="button" className="filter-toggle"
@@ -452,7 +388,6 @@ export function CatalogApp() {
           >
             CLEAR FILTERS ×
           </button>
-          <div className="sidebar__graphic" aria-hidden="true" />
         </aside>
         <main className="catalog" id="main" tabIndex={-1}>
           <div className="catalog__tools">

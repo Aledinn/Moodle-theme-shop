@@ -1,0 +1,19 @@
+[Unit]
+Description=Private Moodle API metrics forwarding
+After=k3s.service
+Requires=k3s.service
+
+[Service]
+User=shop-monitor
+Group=shop-monitor
+EnvironmentFile=/etc/moodle-shop/monitor.env
+ExecStart=/usr/local/bin/k3s kubectl --kubeconfig ${SHOP_MONITOR_KUBECONFIG} --context ${SHOP_MONITOR_CONTEXT} -n moodle-shop-production port-forward --address 127.0.0.1 deployment/backend 39090:9090
+Restart=always
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

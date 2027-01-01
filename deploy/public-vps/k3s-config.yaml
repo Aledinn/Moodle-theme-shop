@@ -1,0 +1,14 @@
+# Install on a dedicated host before K3s first starts.
+write-kubeconfig-mode: "0600"
+secrets-encryption: true
+service-cidr: 10.43.0.0/16
+data-dir: /var/lib/rancher/k3s
+disable:
+  - traefik
+  - servicelb
+  - metrics-server
+kube-apiserver-arg:
+  - anonymous-auth=false
+kubelet-arg:
+  - container-log-max-size=10Mi
+  - container-log-max-files=3

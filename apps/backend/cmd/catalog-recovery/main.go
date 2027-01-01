@@ -61,11 +61,12 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: catalog-recovery backup|restore --file PATH [--target-cluster-id UUID] [--timeout 2m]")
+		return errors.New("usage: catalog-recovery backup|restore --file PATH [--source-cluster-id UUID] [--target-cluster-id UUID] [--timeout 2m]")
 	}
 	action := args[0]
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	path := flags.String("file", "", "operator-local backup artifact path")
+	sourceID := flags.String("source-cluster-id", "", "expected CockroachDB cluster ID for backup")
 	targetID := flags.String("target-cluster-id", "", "required CockroachDB cluster ID for restore")
 	timeout := flags.Duration("timeout", 2*time.Minute, "SQL operation deadline (maximum 10 minutes)")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -84,6 +85,9 @@ func run(args []string) error {
 		if *targetID != "" {
 			return errors.New("--target-cluster-id applies only to restore")
 		}
+		if *sourceID != "" && !clusterIDPattern.MatchString(*sourceID) {
+			return errors.New("--source-cluster-id must be a CockroachDB cluster UUID")
+		}
 		if _, err := os.Lstat(*path); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("backup destination already exists or could not be checked")
 		}
@@ -92,7 +96,7 @@ func run(args []string) error {
 			return err
 		}
 		defer db.Close()
-		snapshot, err = backup(ctx, db)
+		snapshot, err = backup(ctx, db, *sourceID)
 		if err != nil {
 			return errors.Join(err, ctx.Err())
 		}
@@ -100,6 +104,9 @@ func run(args []string) error {
 			return err
 		}
 	case "restore":
+		if *sourceID != "" {
+			return errors.New("--source-cluster-id applies only to backup")
+		}
 		if !clusterIDPattern.MatchString(*targetID) {
 			return errors.New("restore requires an explicit --target-cluster-id UUID")
 		}
@@ -196,7 +203,7 @@ func identity(ctx context.Context, tx *sql.Tx) (catalog, error) {
 	return snapshot, nil
 }
 
-func backup(ctx context.Context, db *sql.DB) (catalog, error) {
+func backup(ctx context.Context, db *sql.DB, expectedSource string) (catalog, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
 	if err != nil {
 		return catalog{}, sqlError("begin read-only backup", err)
@@ -205,6 +212,9 @@ func backup(ctx context.Context, db *sql.DB) (catalog, error) {
 	snapshot, err := identity(ctx, tx)
 	if err != nil {
 		return snapshot, err
+	}
+	if expectedSource != "" && snapshot.ClusterID != expectedSource {
+		return snapshot, errors.New("backup source does not match --source-cluster-id")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id::STRING, name, site, author, description, version, rules
 		FROM public.themes ORDER BY id`)

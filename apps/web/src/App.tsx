@@ -1,3 +1,4 @@
+import { publicCatalogOnly } from "./site-profile";
 import { ThemePreference } from "./ThemePreference";
 import { LegalLinks, LegalPage, legalLinks } from "./Legal";
 ﻿import { Account } from "./Account";
@@ -69,7 +70,7 @@ function InfoDialog({
 
 export function CatalogApp() {
   const sample =
-    new URLSearchParams(window.location.search).get("preview") === "design";
+    !publicCatalogOnly && new URLSearchParams(window.location.search).get("preview") === "design";
   const [filtersOpen, setFiltersOpen] = useState(() => window.matchMedia?.("(min-width: 781px)").matches ?? false);
   const filterToggle = useRef<HTMLButtonElement>(null);
   const [filters, setFilters] = useState(() => defaultFilters(sample));
@@ -196,10 +197,14 @@ export function CatalogApp() {
         <div className="library-header__edition">
           <span>Moodle theme library</span>
           <div className="library-header__utilities">
-            <a href="/account">Account</a>
-            <a href={sample ? "/" : "/?preview=design"}>
-              {sample ? "Live catalog" : "Design samples"}
-            </a>
+            {!publicCatalogOnly && (
+              <>
+                <a href="/account">Account</a>
+                <a href={sample ? "/" : "/?preview=design"}>
+                  {sample ? "Live catalog" : "Design samples"}
+                </a>
+              </>
+            )}
             <ThemePreference />
           </div>
         </div>

@@ -1,0 +1,33 @@
+groups:
+  - name: shop-vps
+    rules:
+      - alert: ShopPublicEndpointUnavailable
+        expr: probe_success{job="shop-public"} == 0 or absent(probe_success{job="shop-public"})
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: Public shop HTTPS check is failing
+      - alert: ShopVPSDiskPressure
+        expr: node_filesystem_avail_bytes{job="shop-node",mountpoint=~"/|/var/lib/rancher/k3s",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{job="shop-node",mountpoint=~"/|/var/lib/rancher/k3s",fstype!~"tmpfs|overlay"} < 0.15
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Shop system or K3s filesystem has less than fifteen percent free
+      - alert: ShopVPSMemoryPressure
+        expr: node_memory_MemAvailable_bytes{job="shop-node"} / node_memory_MemTotal_bytes{job="shop-node"} < 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Shop host has less than ten percent available memory
+      - alert: ShopCatalogBackupFailed
+        expr: shop_backup_last_failure_timestamp_seconds > shop_backup_last_success_timestamp_seconds or (shop_backup_last_failure_timestamp_seconds unless shop_backup_last_success_timestamp_seconds)
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: The scheduled off-host catalog backup failed
+      - alert: ShopCatalogBackupStale
+        expr: time() - shop_backup_last_success_timestamp_seconds > 100800 or absent(shop_backup_last_success_timestamp_seconds)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: No recent off-host catalog backup is recorded

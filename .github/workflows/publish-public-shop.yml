@@ -1,0 +1,82 @@
+name: Publish public shop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (vMAJOR.MINOR.PATCH)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: public-shop-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release coordinates
+        env:
+          SHOP_RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$SHOP_RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if git ls-remote --exit-code origin "refs/tags/shop-$SHOP_RELEASE_VERSION" >/dev/null; then
+            printf '%s\n' 'This shop release tag already exists.' >&2
+            exit 1
+          else
+            [[ $? == 2 ]]
+          fi
+          if gh release view "shop-$SHOP_RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            printf '%s\n' 'This shop release version is already reserved.' >&2
+            exit 1
+          fi
+      - name: Publish both images
+        env:
+          SHOP_RELEASE_VERSION: ${{ inputs.version }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          staging_tag="build-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64 --push -f apps/backend/dockerfile \
+            -t "$registry/api:$staging_tag" --metadata-file "$RUNNER_TEMP/shop-api.json" .
+          docker buildx build --platform linux/amd64 --push --build-arg VITE_PUBLIC_CATALOG_ONLY=true \
+            -t "$registry/web:$staging_tag" --metadata-file "$RUNNER_TEMP/shop-web.json" apps/web
+      - name: Record and publish the verified digest pair
+        env:
+          SHOP_RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          refs=()
+          for image in api web; do
+            digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/shop-$image.json")
+            ref="$registry/$image@$digest"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            refs+=("$ref")
+          done
+          jq -n --arg version "$SHOP_RELEASE_VERSION" --arg commit "$GITHUB_SHA" \
+            --arg api "${refs[0]}" --arg web "${refs[1]}" \
+            '{version: $version, commit: $commit, images: {api: $api, web: $web}}' > "$RUNNER_TEMP/shop-release.json"
+          tag="shop-$SHOP_RELEASE_VERSION"
+          {
+            printf 'Source commit `%s`\n\n' "$GITHUB_SHA"
+            printf '`%s`\n' "${refs[@]}"
+          } > "$RUNNER_TEMP/shop-release.md"
+          gh release create "$tag" "$RUNNER_TEMP/shop-release.json" --draft \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Shop $SHOP_RELEASE_VERSION" \
+            --notes-file "$RUNNER_TEMP/shop-release.md"
+          gh release edit "$tag" --draft=false --repo "$GITHUB_REPOSITORY"
+          cat "$RUNNER_TEMP/shop-release.md" >> "$GITHUB_STEP_SUMMARY"

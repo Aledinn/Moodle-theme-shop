@@ -1,0 +1,19 @@
+[Unit]
+Description=Back up the public Moodle catalog to off-host storage
+After=network-online.target k3s.service
+Wants=network-online.target
+OnFailure=shop-backup-failed.service
+
+[Service]
+Type=oneshot
+User=shop-backup
+Group=shop-backup
+EnvironmentFile=/etc/moodle-shop/backup.env
+ExecStart=/usr/local/libexec/shop-catalog-backup
+TimeoutStartSec=4min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/prometheus/node-exporter
+# Add the configured backup mount under ReadWritePaths in a site drop-in.

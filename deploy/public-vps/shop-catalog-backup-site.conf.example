@@ -1,0 +1,6 @@
+[Unit]
+Wants=mnt-shopbackup.mount
+After=mnt-shopbackup.mount
+
+[Service]
+ReadWritePaths=/mnt/shopbackup

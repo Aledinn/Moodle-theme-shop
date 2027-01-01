@@ -1,0 +1,8 @@
+[Unit]
+Description=Record catalog backup failure for private monitoring
+
+[Service]
+Type=oneshot
+User=shop-backup
+Group=shop-backup
+ExecStart=/usr/local/libexec/shop-backup-failed

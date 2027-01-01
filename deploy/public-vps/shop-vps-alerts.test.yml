@@ -1,0 +1,44 @@
+rule_files:
+  - shop-vps-alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="shop-public"}'
+        values: '1 0+0x24'
+      - series: 'node_filesystem_avail_bytes{job="shop-node",mountpoint="/",fstype="ext4"}'
+        values: '25 10+0x24'
+      - series: 'node_filesystem_size_bytes{job="shop-node",mountpoint="/",fstype="ext4"}'
+        values: '100+0x25'
+      - series: 'node_filesystem_avail_bytes{job="shop-node",mountpoint="/var/lib/rancher/k3s",fstype="ext4"}'
+        values: '30 9+0x24'
+      - series: 'node_filesystem_size_bytes{job="shop-node",mountpoint="/var/lib/rancher/k3s",fstype="ext4"}'
+        values: '100+0x25'
+      - series: 'shop_backup_last_success_timestamp_seconds'
+        values: '1+0x25'
+      - series: 'shop_backup_last_failure_timestamp_seconds'
+        values: '0 31+0x24'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ShopPublicEndpointUnavailable
+        exp_alerts:
+          - exp_labels: {job: shop-public, severity: critical}
+            exp_annotations:
+              summary: Public shop HTTPS check is failing
+      - eval_time: 12m
+        alertname: ShopVPSDiskPressure
+        exp_alerts:
+          - exp_labels: {job: shop-node, mountpoint: "/", fstype: ext4, severity: warning}
+            exp_annotations:
+              summary: Shop system or K3s filesystem has less than fifteen percent free
+          - exp_labels: {job: shop-node, mountpoint: "/var/lib/rancher/k3s", fstype: ext4, severity: warning}
+            exp_annotations:
+              summary: Shop system or K3s filesystem has less than fifteen percent free
+      - eval_time: 12m
+        alertname: ShopCatalogBackupFailed
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: The scheduled off-host catalog backup failed

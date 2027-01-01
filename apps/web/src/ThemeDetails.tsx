@@ -1,3 +1,4 @@
+import { publicCatalogOnly } from "./site-profile";
 import { ThemePreference } from "./ThemePreference";
 import { ThemeComments } from "./Comments";
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
@@ -81,9 +82,9 @@ export function ThemeDetails({ id }: { id: string }) {
             </div>
             {downloadError && <p role="alert">{downloadError}</p>}
           </article>
-          {state.data.publicationRevision && <ThemeEngagement id={id} />}
-          {state.data.publicationRevision && <ThemeReport id={id} revision={state.data.publicationRevision} />}
-          {state.data.publicationRevision && <ThemeComments id={id} />}
+          {!publicCatalogOnly && state.data.publicationRevision && <ThemeEngagement id={id} />}
+          {!publicCatalogOnly && state.data.publicationRevision && <ThemeReport id={id} revision={state.data.publicationRevision} />}
+          {!publicCatalogOnly && state.data.publicationRevision && <ThemeComments id={id} />}
           <section className="installation-guide" aria-labelledby="installation-heading">
             <h2 id="installation-heading">Use this theme in your browser</h2>
             <p>The extension applies themes locally in your browser. It does not change the Moodle site for other visitors.</p>

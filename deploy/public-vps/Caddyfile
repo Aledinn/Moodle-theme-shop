@@ -1,0 +1,33 @@
+{
+    admin off
+    email {$SHOP_ACME_EMAIL}
+}
+
+{$SHOP_DOMAIN} {
+    encode zstd gzip
+
+    @preview query preview=design
+    handle @preview {
+        respond 404
+    }
+
+    @catalog {
+        method GET HEAD
+        path / /themes/* /terms /privacy /content-rules /theme-mode.js /assets/* /design/* /api/themes /api/themes/*
+    }
+
+    handle @catalog {
+        reverse_proxy https://10.43.0.80:443 {
+            transport http {
+                tls_server_name shop-web.internal
+                tls_trust_pool file /etc/caddy/shop-web-ca.pem
+                dial_timeout 3s
+                response_header_timeout 15s
+            }
+        }
+    }
+
+    handle {
+        respond 404
+    }
+}

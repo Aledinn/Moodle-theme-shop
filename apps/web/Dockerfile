@@ -4,7 +4,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-RUN npm run build
+ARG VITE_PUBLIC_CATALOG_ONLY=false
+RUN npm run build && if [ "$VITE_PUBLIC_CATALOG_ONLY" = "true" ]; then \
+  rm -r dist/design/hero dist/design/themes dist/design/brand; \
+  sed -i '/rel="icon"/d' dist/index.html; \
+fi
 
 FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 AS serve
 ENV WEB_API_UPSTREAM=backend:8080

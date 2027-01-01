@@ -1,12 +1,12 @@
 # Catalog backup and restore
 
-The catalog recovery command exports every row and column of `mydb.public.themes`,
+The catalog recovery command exports the ID and portable theme fields for each row in `mydb.public.themes`,
 the shop schema created by [migration 001](../apps/backend/migrations/001.sql).
 It uses a serializable, read-only SQL transaction and records its timestamp.
 The artifact keeps IDs as decimal strings and retains metadata and JSONB rules.
 A restore inserts the rows in a single serializable transaction into the existing
 schema. Apply the migration on a fresh CockroachDB cluster before restoring.
-Account data is outside this backup and restore workflow. See [account retention](accounts.md).
+The internal publication revision is regenerated on restore. Account data is outside this backup and restore workflow. See [account retention](accounts.md).
 Later schema changes must update this workflow and its format if they change the
 data that needs recovery.
 

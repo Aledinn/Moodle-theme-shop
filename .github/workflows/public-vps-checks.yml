@@ -1,0 +1,59 @@
+name: Public VPS checks
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/publish-public-shop.yml'
+      - '.github/workflows/public-vps-checks.yml'
+      - 'deploy/public-vps/**'
+      - 'deploy/kubernetes/overlays/public-vps/**'
+      - 'deploy/kubernetes/overlays/production/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/public-vps-checks.yml'
+      - 'deploy/public-vps/**'
+      - 'deploy/kubernetes/overlays/public-vps/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.36.2
+      - name: Validate release and backup scripts
+        run: |
+          set -euo pipefail
+          for script in deploy/public-vps/*.sh; do bash -n "$script"; done
+          api="registry.example.test/shop/api@sha256:$(printf 'a%.0s' {1..64})"
+          web="registry.example.test/shop/web@sha256:$(printf 'b%.0s' {1..64})"
+          bash deploy/public-vps/release.sh render synthetic "$api" "$web" > "$RUNNER_TEMP/shop-release.yaml"
+          grep -F "image: $api" "$RUNNER_TEMP/shop-release.yaml"
+          grep -F "image: $web" "$RUNNER_TEMP/shop-release.yaml"
+          grep -F 'clusterIP: 10.43.0.80' "$RUNNER_TEMP/shop-release.yaml"
+          grep -F 'image: cockroachdb/cockroach@sha256:a0809a5e77166cebaa92cb974114a6740c49e1f57ee14f323c0c9801847bb84e' "$RUNNER_TEMP/shop-release.yaml"
+          if grep -E '^ *image: ' "$RUNNER_TEMP/shop-release.yaml" | grep -qvE '@sha256:[a-f0-9]{64}$'; then exit 1; fi
+          if grep -Eq '^  type: (LoadBalancer|NodePort)$' "$RUNNER_TEMP/shop-release.yaml"; then exit 1; fi
+          if bash deploy/public-vps/release.sh render synthetic registry.example.test/shop/api:latest "$web"; then exit 1; fi
+      - name: Validate edge and test alert rules
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Shop verification CA'             -keyout "$RUNNER_TEMP/fixture.key" -out "$RUNNER_TEMP/shop-web-ca.pem"
+          docker run --rm             -e SHOP_DOMAIN=shop.example.test -e SHOP_ACME_EMAIL=operator@example.test             -v "$PWD/deploy/public-vps/Caddyfile:/etc/caddy/Caddyfile:ro"             -v "$RUNNER_TEMP/shop-web-ca.pem:/etc/caddy/shop-web-ca.pem:ro"             caddy:2.10.2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm --entrypoint /bin/promtool             -v "$PWD/deploy/public-vps:/rules:ro" -w /rules             prom/prometheus:v3.10.0 test rules shop-vps-alerts.test.yml
+
+      - name: Confirm the public image excludes prototype assets and sample records
+        run: |
+          set -euo pipefail
+          docker build --build-arg VITE_PUBLIC_CATALOG_ONLY=true -t shop-vps-web-check apps/web
+          docker run --rm --entrypoint sh shop-vps-web-check -ec '
+            cd /usr/share/nginx/html
+            test ! -e design/hero && test ! -e design/themes && test ! -e design/brand
+            if grep -Fq "Campus Modern" assets/*.js; then exit 1; fi
+          '

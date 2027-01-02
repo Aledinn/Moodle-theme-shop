@@ -140,6 +140,11 @@ derives the WebAuthn RP ID from that origin's hostname. Before enabling
 account routes, configure the shared key and trusted gateway addresses in
 [abuse controls](abuse-controls.md). Keep public registration
 disabled pending [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42) and operator approval of the policy documents.
+For a community rollout, apply `grant-community.sql` as the schema owner and
+set `SHOP_APPROVED_AGREEMENT` to the current published agreement revision.
+The API rejects draft or stale revision values. Keep the public gateway
+read-only until trusted client address forwarding and the complete registration,
+submission and moderation flows pass on the target deployment.
 See the [account lifecycle](accounts.md) for retention, recovery and optional production SMTP setup.
 
 ## Rotation and diagnostics

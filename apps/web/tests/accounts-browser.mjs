@@ -87,7 +87,7 @@ try {
   alice.setDefaultTimeout(10_000);
   const aliceDevice = await client(alice);
   const agreement = (await state(alice)).agreement;
-  assert.equal(agreement, "2026-12-27-draft2");
+  assert.equal(agreement, "2027-01-01-draft3");
   const bob = await browser.newPage();
   const bobDevice = await client(bob);
 
@@ -116,7 +116,7 @@ try {
   await request(bob, "register/begin", 400, { data: { nickname: "Missing" } });
   await request(bob, "register/begin", 400, { data: { nickname: "Declined", accepted: false, agreement } });
   await request(bob, "register/begin", 400, { data: { nickname: "Stale", accepted: true, agreement: "2026-12-21-draft1" } });
-  assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2026-12-27-draft2/);
+  assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2027-01-01-draft3/);
   await request(bob, "register/begin", 409, { data: { nickname: "browserALICE", accepted: true, agreement } });
   await request(bob, "register/begin", 400, { data: { nickname: "bad name", accepted: true, agreement } });
   await request(bob, "register/begin", 403, {

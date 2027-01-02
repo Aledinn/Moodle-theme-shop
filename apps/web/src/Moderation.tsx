@@ -81,6 +81,7 @@ function ThemeUpload({ id, run, disabled }: { id?: string; run: Run; disabled: b
   }
   return <form onSubmit={submit}>
     <label>{id ? "Replacement theme JSON" : "Theme JSON"} <input name="theme" type="file" accept=".json,application/json" required /></label>
+    <p>By submitting, you confirm that you have permission to share this theme and allow others to use, modify and share it free of charge. <a href="/terms">Terms of Use</a></p>
     <button disabled={disabled}>{id ? "Submit revision" : "Submit for review"}</button>
   </form>;
 }

@@ -3,12 +3,11 @@ import { useEffect } from "react";
 
 // Draft configuration: approve and archive each revision before public launch.
 export const legal = {
-  version: "2026-12-27-draft2",
-  effectiveDate: "Pending operator approval",
-  operator: "Pending operator name and address",
-  contact: "Pending operator privacy, report and review contact",
-  hosting: "Pending hosting provider, location and transfer details",
-  licence: "Pending operator selection of a user-content download and reuse licence",
+  version: "2027-01-01-draft3",
+  effectiveDate: "Pending public launch",
+  operator: "Aleddine Absi",
+  contact: "aleddine.absi@gmail.com",
+  hosting: "Hetzner Cloud, Helsinki, Finland",
 };
 
 export const legalLinks = [
@@ -29,12 +28,12 @@ export function LegalPage({ path }: { path: string }) {
     <a href="/account">Back to account</a> · <a href="/">Catalog</a>
     <h1>{title}</h1>
     <p>Version {legal.version}. Effective date: {legal.effectiveDate}.</p>
-    <p>Draft awaiting operator and legal review. Operator: {legal.operator}. Contact: {legal.contact}.</p>
+    <p>Operator: {legal.operator}. For privacy requests, content reports or appeals, email <a href={`mailto:${legal.contact}`}>{legal.contact}</a>.</p>
     {path === "/terms" && <>
       <h2>Beta service</h2><p>The shop may change, be interrupted or lose content. Keep your own copies. Mandatory rights and applicable liability remain protected.</p>
       <h2>Accounts and changes</h2><p>Keep your passkeys safe. Material changes to these terms or content rules will require a new explicit acceptance. You may delete your account instead.</p>
-      <h2>Content ownership and permissions</h2><p>Uploaders retain ownership and must have permission to publish their work. Submission grants the shop the permissions necessary to store, review, display and distribute the submitted theme for the service. Public submissions are currently disabled.</p>
-      <p>Download and reuse licence: {legal.licence}. The software repository licence covers repository software and does not determine the licence of user submissions.</p>
+      <h2>Content ownership and permissions</h2><p>You retain ownership of your theme. By uploading it, you grant Course Pages permission to store, review, display and distribute the theme through this free library. You also give anyone permission to use, modify and share the theme, including modified versions, free of charge.</p>
+      <p>Upload only material you created or have the right to publish and license on these terms. Leave out third-party copyrighted material unless you have permission to let others use, modify and share it. The software repository licence applies to the repository software. Public submissions are currently disabled.</p>
     </>}
     {path === "/privacy" && <>
       <h2>Data and purposes</h2><p>Accounts store an opaque identifier, nickname, role, status, passkey public credential data and creation times, session IDs, hashed session tokens and timestamps, temporary WebAuthn challenges, accepted agreement versions and timestamps. These support account operation, security and agreement records. No IP address is collected solely for acceptance evidence.</p>

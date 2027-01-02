@@ -18,6 +18,7 @@ import type { Filters } from "./catalog";
 export function App() {
   if (legalLinks.some(link => link.path === window.location.pathname)) return <LegalPage path={window.location.pathname} />;
   if (window.location.pathname === "/account") return <Account />;
+  if (window.location.pathname === "/admin") return <Account adminPage />;
   const match = /^\/themes\/([^/]+)\/?$/.exec(window.location.pathname);
   if (!match) return <CatalogApp />;
   try {

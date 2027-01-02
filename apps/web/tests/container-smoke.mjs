@@ -190,16 +190,18 @@ try {
   compose(["up", "-d", "mailpit"]);
   const mailPort = compose(["port", "mailpit", "8025"], { capture: true }).trim().split(":").at(-1);
   compose(["up", "-d", "--no-deps", "--force-recreate", "backend"]);
-  let accountReady = false;
+  let consecutiveReady = 0;
   for (let attempt = 0; attempt < 30; attempt++) {
-    const response = await get("/api/account/state");
+    const response = await fetch(`${accountOrigin}/api/account/state`, { signal: AbortSignal.timeout(15_000) });
     if (response.ok && (await response.json()).registration) {
-      accountReady = true;
-      break;
+      consecutiveReady++;
+      if (consecutiveReady === 3) break;
+    } else {
+      consecutiveReady = 0;
     }
     await setTimeout(1000);
   }
-  assert.ok(accountReady, "local account registration is ready");
+  assert.equal(consecutiveReady, 3, "local account registration is consistently ready after backend replacement");
   execFileSync(process.execPath, [fileURLToPath(new URL("accounts-browser.mjs", import.meta.url))], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),
     env: { ...process.env, WEB_URL: accountOrigin, COMPOSE_PROJECT_NAME: project, SHOP_MAIL_URL: `http://127.0.0.1:${mailPort}` },

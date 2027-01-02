@@ -149,6 +149,8 @@ address only. Verify this address on the target host and set
 NetworkPolicy. Rehearse header attribution, registration, submission,
 moderation and rollback before applying `grant-community.sql` as schema
 owner and setting `SHOP_APPROVED_AGREEMENT` to the current published revision.
+On a community upgrade, reapply the community grants after the base runtime
+grants, which otherwise revoke theme inserts.
 The API rejects draft or stale revision values. Publish the release with its
 community option to show account links while keeping design previews excluded.
 The current [catalog export](database-recovery.md) excludes accounts and

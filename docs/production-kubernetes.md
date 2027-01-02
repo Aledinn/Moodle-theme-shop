@@ -142,7 +142,8 @@ account routes, configure the shared key and trusted gateway addresses in
 disabled pending [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42) and operator approval of the policy documents.
 The [community edge](../deploy/public-vps/Caddyfile.community) forwards
 account routes and overwrites `X-Shop-Edge-Client-IP` with Caddy's connection
-peer. The public VPS overlay trusts that header from the single-node cni0
+peer. Set `SHOP_OPERATOR_CIDR` to an approved operator network to restrict
+the staff page and moderation API. The public VPS overlay trusts that header from the single-node cni0
 address only. Verify this address on the target host and set
 `SHOP_TRUSTED_PROXIES` for the web gateway pods. Keep the existing backend
 NetworkPolicy. Rehearse header attribution, registration, submission,

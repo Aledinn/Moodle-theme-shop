@@ -23,6 +23,14 @@
         respond 404
     }
 
+    @private_staff {
+        path /admin /api/account/moderation/*
+        not remote_ip {$SHOP_OPERATOR_CIDR}
+    }
+    handle @private_staff {
+        respond 404
+    }
+
     @catalog {
         method GET HEAD
         path / /themes/* /terms /privacy /content-rules /theme-mode.js /assets/* /design/* /api/themes /api/themes/* /account /admin

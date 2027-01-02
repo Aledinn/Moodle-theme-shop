@@ -48,6 +48,7 @@ jobs:
           docker run --rm             -e SHOP_DOMAIN=shop.example.test -e SHOP_ACME_EMAIL=operator@example.test             -v "$PWD/deploy/public-vps/Caddyfile:/etc/caddy/Caddyfile:ro"             -v "$RUNNER_TEMP/shop-web-ca.pem:/etc/caddy/shop-web-ca.pem:ro"             caddy:2.10.2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           docker run --rm \
             -e SHOP_DOMAIN=shop.example.test -e SHOP_ACME_EMAIL=operator@example.test \
+            -e SHOP_OPERATOR_CIDR=192.0.2.1/32 \
             -v "$PWD/deploy/public-vps/Caddyfile.community:/etc/caddy/Caddyfile:ro" \
             -v "$RUNNER_TEMP/shop-web-ca.pem:/etc/caddy/shop-web-ca.pem:ro" \
             caddy:2.10.2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile

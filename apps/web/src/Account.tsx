@@ -36,7 +36,7 @@ function canUsePasskeys() {
     typeof credential.prototype.toJSON === "function";
 }
 
-async function ceremony(action: "register" | "login" | "add" | "verify" | "recover", data?: object) {
+async function ceremony(action: "register" | "login" | "add" | "verify" | "recover", data?: object, preferPhone = false) {
   if (!canUsePasskeys()) throw new Error("Open the shop in a secure context with a current passkey-capable browser.");
   const { publicKey } = await accountRequest<{ publicKey: unknown }>(
     `${action}/begin`, "POST", data,
@@ -48,11 +48,16 @@ async function ceremony(action: "register" | "login" | "add" | "verify" | "recov
           publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(publicKey as PublicKeyCredentialCreationOptionsJSON),
         })
       : await navigator.credentials.get({
-          publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey as PublicKeyCredentialRequestOptionsJSON),
+          publicKey: {
+            ...PublicKeyCredential.parseRequestOptionsFromJSON(publicKey as PublicKeyCredentialRequestOptionsJSON),
+            ...(preferPhone ? { hints: ["hybrid"] } : {}),
+          },
         });
   } catch (error) {
     if (error instanceof DOMException && error.name === "NotAllowedError") {
-      throw new Error("The passkey request was cancelled, expired, or could not find a matching passkey.");
+      throw new Error(preferPhone
+        ? "Phone sign-in did not complete. Try again and choose Use another device if the browser shows a list of options."
+        : "The passkey request was cancelled, expired, or could not find a matching passkey.");
     }
     if (error instanceof DOMException && error.name === "InvalidStateError") {
       throw new Error("A passkey from this authenticator may already be registered.");
@@ -148,8 +153,9 @@ export function Account({ adminPage = false }: { adminPage?: boolean }) {
   function sign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nickname = String(new FormData(event.currentTarget).get("nickname"));
-    const register = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "register";
-    void perform(() => ceremony(register ? "register" : "login", register ? { nickname, agreement: legal.version, accepted } : { nickname }), register ? "Account created." : "Signed in.");
+    const choice = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+    const register = choice === "register";
+    void perform(() => ceremony(register ? "register" : "login", register ? { nickname, agreement: legal.version, accepted } : { nickname }, choice === "phone"), register ? "Account created." : "Signed in.");
   }
 
   function rename(event: FormEvent<HTMLFormElement>) {
@@ -245,6 +251,8 @@ export function Account({ adminPage = false }: { adminPage?: boolean }) {
             <legend>Sign in with a passkey</legend>
             <NicknameField />
             <button type="submit" className="download-button">Sign in</button>
+            <button type="submit" value="phone" aria-describedby="phone-passkey-help">Use your phone</button>
+            <p id="phone-passkey-help">If your passkey is on your phone, choose “Use another device” if prompted, then scan the QR code with your phone.</p>
             {state.registration && !adminPage && <>
               <LegalLinks />
               <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> I accept the Terms of Use and Content Rules ({legal.version}).</label>

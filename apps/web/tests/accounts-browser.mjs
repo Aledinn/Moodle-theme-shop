@@ -308,7 +308,15 @@ try {
   await staffPage.getByRole("button", { name: "Sign out", exact: true }).click();
   await staffPage.getByRole("button", { name: "Sign in", exact: true }).waitFor();
   await staffPage.goto(`${origin}/admin`);
-  await fillAndSign(staffPage, "ThemeModerator", "Sign in");
+  await staffPage.evaluate(() => {
+    const getCredential = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (options) => {
+      window.requestedPasskeyHints = options.publicKey?.hints;
+      return getCredential(options);
+    };
+  });
+  await fillAndSign(staffPage, "ThemeModerator", "Use your phone");
+  await staffPage.waitForFunction(() => window.requestedPasskeyHints?.includes("hybrid"));
   await staffPage.getByRole("heading", { name: "Shop moderation" }).waitFor();
   const fixture = fileURLToPath(new URL("../../../contracts/theme/fixtures/valid/no-rules.json", import.meta.url));
   await submitter.getByLabel("Theme JSON", { exact: true }).setInputFiles({

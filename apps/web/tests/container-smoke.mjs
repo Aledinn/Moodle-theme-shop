@@ -49,8 +49,19 @@ function compose(command, { input, capture = false } = {}) {
 
 let browser;
 let page;
+const clockOffsetError = "remote wall time is too far ahead";
 try {
-  compose(["up", "--build", "--wait", "--wait-timeout", "180"]);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      compose(["up", "--build", "--wait", "--wait-timeout", "180"]);
+      break;
+    } catch (error) {
+      const bootstrapLog = compose(["logs", "--no-color", "--tail=20", "bootstrap"], { capture: true });
+      if (attempt === 2 || !bootstrapLog.includes(clockOffsetError)) throw error;
+      console.warn("CockroachDB rejected a clock offset during bootstrap. Retrying the disposable stack.");
+      await setTimeout(2000);
+    }
+  }
   const port = compose(["port", "web", "8080"], { capture: true }).trim().split(":").at(-1);
   const origin = `http://127.0.0.1:${port}`;
   const get = (path, options) => fetch(`${origin}${path}`, { signal: AbortSignal.timeout(15_000), ...options });
@@ -60,13 +71,23 @@ try {
 
   const fixture = JSON.parse(await readFile(new URL("../../../contracts/theme/fixtures/valid/editor-export.json", import.meta.url), "utf8"));
   // Exercise the documented fresh-checkout seeder, scoped to this test project.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    execFileSync(process.execPath, [fileURLToPath(new URL('../../../tools/seed-local-theme.mjs', import.meta.url))], {
-      cwd: root,
-      env: { ...process.env, COMPOSE_PROJECT_NAME: project, WEB_PORT: '0' },
-      stdio: 'inherit',
-      timeout: 30_000,
-    });
+  for (let seed = 0; seed < 2; seed++) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const output = execFileSync(process.execPath, [fileURLToPath(new URL('../../../tools/seed-local-theme.mjs', import.meta.url))], {
+          cwd: root,
+          env: { ...process.env, COMPOSE_PROJECT_NAME: project, WEB_PORT: '0' },
+          encoding: "utf8",
+          timeout: 30_000,
+        });
+        process.stdout.write(output);
+        break;
+      } catch (error) {
+        if (attempt === 2 || !error.stderr?.includes(clockOffsetError)) throw error;
+        console.warn("CockroachDB rejected a clock offset during seeding. Retrying the idempotent insert.");
+        await setTimeout(2000);
+      }
+    }
   }
   const id = "9007199254740993";
   const catalog = await (await get("/api/themes?limit=1")).json();

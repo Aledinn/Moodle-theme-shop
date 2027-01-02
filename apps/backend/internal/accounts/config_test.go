@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestPublicCommunityRejectsDraftAgreement(t *testing.T) {
+func TestPublicCommunityRequiresCurrentAgreementAndTrustedProxy(t *testing.T) {
 	s, err := New(nil, "https://shop.example.org", true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -27,10 +27,8 @@ func TestPublicCommunityRejectsDraftAgreement(t *testing.T) {
 	if err := s.ConfigurePublicCommunity("older-version"); err == nil || s.registration {
 		t.Fatal("enabled registration for a stale agreement")
 	}
-	if strings.Contains(agreementVersion, "-draft") {
-		if err := s.ConfigurePublicCommunity(agreementVersion); err == nil || s.registration {
-			t.Fatal("enabled registration for a draft agreement")
-		}
+	if err := s.ConfigurePublicCommunity(agreementVersion); err != nil || !s.registration || !s.submissionsEnabled() {
+		t.Fatalf("approved agreement did not enable the moderated community: %v", err)
 	}
 }
 

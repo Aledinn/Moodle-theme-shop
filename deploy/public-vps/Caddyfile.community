@@ -1,0 +1,48 @@
+{
+    admin off
+    email {$SHOP_ACME_EMAIL}
+}
+
+(shop_community_upstream) {
+    reverse_proxy https://10.43.0.80:443 {
+        header_up X-Shop-Edge-Client-IP {http.request.remote.host}
+        transport http {
+            tls_server_name shop-web.internal
+            tls_trust_pool file /etc/caddy/shop-web-ca.pem
+            dial_timeout 3s
+            response_header_timeout 15s
+        }
+    }
+}
+
+{$SHOP_DOMAIN} {
+    encode zstd gzip
+
+    @preview query preview=design
+    handle @preview {
+        respond 404
+    }
+
+    @private_staff {
+        path /admin /api/account/moderation/*
+        not remote_ip {$SHOP_OPERATOR_CIDR}
+    }
+    handle @private_staff {
+        respond 404
+    }
+
+    @catalog {
+        method GET HEAD
+        path / /themes/* /terms /privacy /content-rules /theme-mode.js /assets/* /design/* /api/themes /api/themes/* /account /admin
+    }
+    @account_api path /api/account/*
+    handle @catalog {
+        import shop_community_upstream
+    }
+    handle @account_api {
+        import shop_community_upstream
+    }
+    handle {
+        respond 404
+    }
+}

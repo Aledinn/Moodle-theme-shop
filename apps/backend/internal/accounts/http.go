@@ -61,7 +61,7 @@ func (s *Service) Handler(catalog http.Handler) http.Handler {
 	if s.web != nil {
 		s.engagementRoutes(mux)
 	}
-	if s.web != nil && !s.production {
+	if s.submissionsEnabled() {
 		s.moderationRoutes(mux)
 		if s.abuse != nil {
 			s.commentRoutes(mux)

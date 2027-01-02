@@ -108,7 +108,7 @@ func (s *Service) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		RecoveryEmail bool     `json:"recoveryEmailAvailable"`
 		Profile       *profile `json:"profile"`
 		Agreement     string   `json:"agreement"`
-	}{Enabled: s.web != nil, AbuseControls: s.abuse != nil, Submissions: s.web != nil && !s.production, Registration: s.registration, RecoveryEmail: s.mail != nil, Agreement: agreementVersion}
+	}{Enabled: s.web != nil, AbuseControls: s.abuse != nil, Submissions: s.submissionsEnabled(), Registration: s.registration, RecoveryEmail: s.mail != nil, Agreement: agreementVersion}
 	if !result.Enabled || s.cookieHash(r, "session") == nil {
 		return result, nil
 	}

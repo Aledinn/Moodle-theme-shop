@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 ARG VITE_PUBLIC_CATALOG_ONLY=false
+ARG VITE_PUBLIC_COMMUNITY=false
 RUN npm run build && if [ "$VITE_PUBLIC_CATALOG_ONLY" = "true" ]; then \
   rm -r dist/design/hero dist/design/themes dist/design/brand; \
   sed -i '/rel="icon"/d' dist/index.html; \

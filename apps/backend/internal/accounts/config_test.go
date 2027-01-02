@@ -1,11 +1,36 @@
 package accounts
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestPublicCommunityRequiresCurrentAgreementAndTrustedProxy(t *testing.T) {
+	s, err := New(nil, "https://shop.example.org", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigurePublicCommunity(""); err != nil || s.submissionsEnabled() || s.registration {
+		t.Fatal("community must be disabled by default")
+	}
+	if err := s.ConfigurePublicCommunity(agreementVersion); err == nil {
+		t.Fatal("enabled community without abuse controls")
+	}
+	t.Setenv("SHOP_ABUSE_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("SHOP_TRUSTED_PROXIES", "192.0.2.1/32")
+	if err := s.ConfigureAbuse(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigurePublicCommunity("older-version"); err == nil || s.registration {
+		t.Fatal("enabled registration for a stale agreement")
+	}
+	if err := s.ConfigurePublicCommunity(agreementVersion); err != nil || !s.registration || !s.submissionsEnabled() {
+		t.Fatalf("approved agreement did not enable the moderated community: %v", err)
+	}
+}
 
 func TestOriginConfiguration(t *testing.T) {
 	for _, test := range []struct {

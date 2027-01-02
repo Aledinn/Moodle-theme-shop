@@ -26,6 +26,7 @@ type Service struct {
 	origin              string
 	secure              bool
 	registration        bool
+	publicCommunity     bool
 	production          bool
 	recoveryBehindProxy bool
 }
@@ -78,6 +79,27 @@ func New(db *sql.DB, origin string, production, localRegistration bool) (*Servic
 		},
 	})
 	return s, err
+}
+
+// ConfigurePublicCommunity enables production writes only for an explicitly
+// approved agreement revision and a configured, abuse-protected HTTPS origin.
+func (s *Service) ConfigurePublicCommunity(approvedAgreement string) error {
+	if approvedAgreement == "" {
+		return nil
+	}
+	if !s.production || s.web == nil || s.abuse == nil || len(s.abuse.proxies) == 0 {
+		return errors.New("public community requires production account and trusted proxy configuration")
+	}
+	if approvedAgreement != agreementVersion || strings.Contains(agreementVersion, "-draft") {
+		return errors.New("public community requires approval of the current non-draft agreement")
+	}
+	s.publicCommunity = true
+	s.registration = true
+	return nil
+}
+
+func (s *Service) submissionsEnabled() bool {
+	return s.web != nil && (!s.production || s.publicCommunity)
 }
 
 // UseRecoveryProxyMode tells the recovery limiter that the connection peer is

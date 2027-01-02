@@ -83,7 +83,7 @@ function NicknameField({ value = "" }: { value?: string }) {
 
 type RecoveryLink = { purpose: "verify" | "email"; proof: string };
 
-export function Account() {
+export function Account({ adminPage = false }: { adminPage?: boolean }) {
   const [state, setState] = useState<AccountState>();
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -201,10 +201,21 @@ export function Account() {
   }
 
   const profile = state?.profile;
+  const staff = profile?.role === "admin" || profile?.role === "moderator";
+  const moderation = staff && (
+    <>
+      {state?.submissions && <>
+        <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />
+        {state.abuseControls && <CommentModeration />}
+      </>}
+      {state?.abuseControls && <NetworkRestrictions verify={() => ceremony("verify")} />}
+    </>
+  );
   return (
     <main className="theme-details account-page">
       <div className="page-navigation"><a href="/">Back to theme catalog</a><ThemePreference /></div>
-      <h1>Account</h1>
+      <h1>{adminPage ? "Shop moderation" : "Account"}</h1>
+      {adminPage && <a href="/account">Manage your account</a>}
       <LegalLinks />
       <p role="status">{message || (busy ? "Working…" : !state && !error ? "Loading account…" : "")}</p>
       <p role="alert">{error}</p>
@@ -234,7 +245,7 @@ export function Account() {
             <legend>Sign in with a passkey</legend>
             <NicknameField />
             <button type="submit" className="download-button">Sign in</button>
-            {state.registration && <>
+            {state.registration && !adminPage && <>
               <LegalLinks />
               <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> I accept the Terms of Use and Content Rules ({legal.version}).</label>
               <p>Read the Privacy Notice above. Recovery email is optional and can be added separately after registration.</p>
@@ -245,7 +256,13 @@ export function Account() {
       )}
       {state?.enabled && !profile && !recovering &&
         <button type="button" disabled={busy} onClick={() => setRecovering(true)}>Recover account</button>}
-      {profile && !recovering && (
+      {adminPage && profile && !recovering && (
+        <>
+          {staff ? moderation : <p>A moderator or administrator account is required.</p>}
+          <button type="button" disabled={busy} onClick={() => void perform(signOut, "Signed out.")}>Sign out</button>
+        </>
+      )}
+      {!adminPage && profile && !recovering && (
         <>
           {!profile.agreementCurrent && <section><h2>Updated agreements require your acceptance</h2><LegalLinks />
             <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> I accept the current Terms of Use and Content Rules.</label>
@@ -254,13 +271,8 @@ export function Account() {
           <p>Signed in as <strong>{profile.nickname}</strong></p>
           <SavedThemes />
           {state?.submissions && <Submissions canSubmit={profile.agreementCurrent} />}
-          {state?.submissions && (profile.role === "admin" || profile.role === "moderator") &&
-            <>
-              <Moderation admin={profile.role === "admin"} verify={() => ceremony("verify")} />
-              {state.abuseControls && <CommentModeration />}
-            </>}
-          {state?.abuseControls && (profile.role === "admin" || profile.role === "moderator") &&
-            <NetworkRestrictions verify={() => ceremony("verify")} />}
+          {staff && <a href="/admin">Open moderation dashboard</a>}
+          {moderation}
           <button type="button" disabled={busy} onClick={() => void perform(
             signOut, "Signed out.",
           )}>Sign out</button>

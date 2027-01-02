@@ -140,6 +140,25 @@ derives the WebAuthn RP ID from that origin's hostname. Before enabling
 account routes, configure the shared key and trusted gateway addresses in
 [abuse controls](abuse-controls.md). Keep public registration
 disabled pending [#42](https://github.com/Aledinn/Moodle-theme-shop/issues/42) and operator approval of the policy documents.
+The [community edge](../deploy/public-vps/Caddyfile.community) forwards
+account routes and overwrites `X-Shop-Edge-Client-IP` with Caddy's connection
+peer. Set `SHOP_OPERATOR_CIDR` to an approved operator network to restrict
+the staff page and moderation API. The public VPS overlay trusts that header from the single-node cni0
+address only. Verify this address on the target host and set
+`SHOP_TRUSTED_PROXIES` for the web gateway pods. Keep the existing backend
+NetworkPolicy. Rehearse header attribution, registration, submission,
+moderation and rollback before applying `grant-community.sql` as schema
+owner and setting `SHOP_APPROVED_AGREEMENT` to the current published revision.
+On a community upgrade, reapply the community grants after the base runtime
+grants, which otherwise revoke theme inserts.
+The API rejects draft or stale revision values. Publish the release with its
+community option to show account links while keeping design previews excluded.
+The current [catalog export](database-recovery.md) excludes accounts and
+community data. Record the operator's recovery and retention decision before
+accepting real submissions and accounts.
+For rollback, restore the read-only edge and disable community activation before
+applying `revoke-community.sql`. Verify catalog reads and confirm the app role
+cannot insert, update or delete themes or write to community moderation tables.
 See the [account lifecycle](accounts.md) for retention, recovery and optional production SMTP setup.
 
 ## Rotation and diagnostics

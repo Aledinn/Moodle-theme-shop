@@ -7,6 +7,11 @@ on:
         description: "Release version (vMAJOR.MINOR.PATCH)"
         required: true
         type: string
+      community:
+        description: "Include account and moderation links in the public web build"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -43,6 +48,7 @@ jobs:
       - name: Publish both images
         env:
           SHOP_RELEASE_VERSION: ${{ inputs.version }}
+          SHOP_PUBLIC_COMMUNITY: ${{ inputs.community }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -52,6 +58,7 @@ jobs:
           docker buildx build --platform linux/amd64 --push -f apps/backend/dockerfile \
             -t "$registry/api:$staging_tag" --metadata-file "$RUNNER_TEMP/shop-api.json" .
           docker buildx build --platform linux/amd64 --push --build-arg VITE_PUBLIC_CATALOG_ONLY=true \
+            --build-arg "VITE_PUBLIC_COMMUNITY=$SHOP_PUBLIC_COMMUNITY" \
             -t "$registry/web:$staging_tag" --metadata-file "$RUNNER_TEMP/shop-web.json" apps/web
       - name: Record and publish the verified digest pair
         env:

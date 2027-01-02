@@ -1,4 +1,4 @@
-import { publicCatalogOnly } from "./site-profile";
+import { publicCatalogOnly, showCommunity } from "./site-profile";
 import { ThemePreference } from "./ThemePreference";
 import { LegalLinks, LegalPage, legalLinks } from "./Legal";
 ﻿import { Account } from "./Account";
@@ -18,6 +18,7 @@ import type { Filters } from "./catalog";
 export function App() {
   if (legalLinks.some(link => link.path === window.location.pathname)) return <LegalPage path={window.location.pathname} />;
   if (window.location.pathname === "/account") return <Account />;
+  if (window.location.pathname === "/admin") return <Account adminPage />;
   const match = /^\/themes\/([^/]+)\/?$/.exec(window.location.pathname);
   if (!match) return <CatalogApp />;
   try {
@@ -197,14 +198,10 @@ export function CatalogApp() {
         <div className="library-header__edition">
           <span>Moodle theme library</span>
           <div className="library-header__utilities">
-            {!publicCatalogOnly && (
-              <>
-                <a href="/account">Account</a>
-                <a href={sample ? "/" : "/?preview=design"}>
-                  {sample ? "Live catalog" : "Design samples"}
-                </a>
-              </>
-            )}
+            {showCommunity && <a href="/account">Account</a>}
+            {!publicCatalogOnly && <a href={sample ? "/" : "/?preview=design"}>
+              {sample ? "Live catalog" : "Design samples"}
+            </a>}
             <ThemePreference />
           </div>
         </div>

@@ -87,7 +87,7 @@ try {
   alice.setDefaultTimeout(10_000);
   const aliceDevice = await client(alice);
   const agreement = (await state(alice)).agreement;
-  assert.equal(agreement, "2026-12-27-draft2");
+  assert.equal(agreement, "2027-01-02");
   const bob = await browser.newPage();
   const bobDevice = await client(bob);
 
@@ -116,7 +116,7 @@ try {
   await request(bob, "register/begin", 400, { data: { nickname: "Missing" } });
   await request(bob, "register/begin", 400, { data: { nickname: "Declined", accepted: false, agreement } });
   await request(bob, "register/begin", 400, { data: { nickname: "Stale", accepted: true, agreement: "2026-12-21-draft1" } });
-  assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2026-12-27-draft2/);
+  assert.match(sql("SELECT version FROM shop_agreements WHERE account_id IN (SELECT id FROM shop_accounts WHERE nickname='BrowserAlice') AND accepted_at <= now()"), /2027-01-02/);
   await request(bob, "register/begin", 409, { data: { nickname: "browserALICE", accepted: true, agreement } });
   await request(bob, "register/begin", 400, { data: { nickname: "bad name", accepted: true, agreement } });
   await request(bob, "register/begin", 403, {
@@ -304,7 +304,12 @@ try {
     await fillAndSign(page, name, "Create account");
     await page.getByText("Signed in as").waitFor();
   }
-  sql("UPDATE shop_accounts SET role='moderator' WHERE nickname='ThemeModerator'");
+  sql("UPDATE shop_accounts SET role='admin' WHERE nickname='ThemeModerator'");
+  await staffPage.getByRole("button", { name: "Sign out", exact: true }).click();
+  await staffPage.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+  await staffPage.goto(`${origin}/admin`);
+  await fillAndSign(staffPage, "ThemeModerator", "Sign in");
+  await staffPage.getByRole("heading", { name: "Shop moderation" }).waitFor();
   const fixture = fileURLToPath(new URL("../../../contracts/theme/fixtures/valid/no-rules.json", import.meta.url));
   await submitter.getByLabel("Theme JSON", { exact: true }).setInputFiles({
     name: "bom.json", mimeType: "application/json",

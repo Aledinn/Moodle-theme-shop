@@ -55,6 +55,10 @@ func run() error {
 		db.Close()
 		return err
 	}
+	if err := accountService.ConfigurePublicCommunity(os.Getenv("SHOP_APPROVED_AGREEMENT")); err != nil {
+		db.Close()
+		return err
+	}
 	accountService.UseRecoveryProxyMode(os.Getenv("SHOP_RECOVERY_BEHIND_PROXY") == "true")
 	router := accountService.Handler(themes.NewRouter(store))
 
